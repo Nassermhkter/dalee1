@@ -1,0 +1,933 @@
+import React, { useEffect, useState } from 'react';
+import { X, Eye, Save, Plus, Trash2, Loader2 } from 'lucide-react';
+import { AdStatus, AdType, Advertisement, Category } from '../../types/daleel.ts';
+import { AD_TYPE_LABELS, CURRENCY_OPTIONS, formatPrice } from '../../lib/format.ts';
+import { useAuth } from '../../context/AuthContext.tsx';
+import { usePlatform } from '../../context/PlatformContext.tsx';
+import { useToast } from '../../context/ToastContext.tsx';
+import { adminFetch, uploadAdminImage } from '../../lib/adminApi.ts';
+import { ImageUploadField } from '../../components/admin/ImageUploadField.tsx';
+import { SafeImage } from '../../components/common/SafeImage.tsx';
+
+function toLocalDatetimeInput(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(
+    d.getMinutes()
+  )}`;
+}
+
+export function AdminAdFormModal({
+  adId,
+  categories,
+  onClose,
+  onSaved,
+}: {
+  adId: number | null;
+  categories: Category[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { getFreshToken } = useAuth();
+  const { cities, settings } = usePlatform();
+  const { showToast } = useToast();
+
+  const [loading, setLoading] = useState(Boolean(adId));
+  const [saving, setSaving] = useState(false);
+  const [previewMode, setPreviewMode] = useState(false);
+
+  const [advertisementType, setAdvertisementType] = useState<AdType>('general');
+  const [categoryId, setCategoryId] = useState<number>(categories[0]?.id || 1);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [mainImage, setMainImage] = useState('');
+  const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [price, setPrice] = useState('');
+  const [oldPrice, setOldPrice] = useState('');
+  const [currency, setCurrency] = useState(settings.default_currency || 'ر.ي');
+  const [city, setCity] = useState('');
+  const [location, setLocation] = useState('');
+  const [advertiserName, setAdvertiserName] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [whatsapp, setWhatsapp] = useState('');
+  const [externalUrl, setExternalUrl] = useState('');
+  const [isFeatured, setIsFeatured] = useState(false);
+  const [status, setStatus] = useState<AdStatus>('active');
+  const [sortOrder, setSortOrder] = useState(0);
+
+  const [startAt, setStartAt] = useState(() => toLocalDatetimeInput(new Date().toISOString()));
+  const [expiryMode, setExpiryMode] = useState<'days' | 'manual' | 'none'>('days');
+  const [durationDays, setDurationDays] = useState('14');
+  const [expiresAt, setExpiresAt] = useState('');
+  const [customFields, setCustomFields] = useState<Record<string, any>>({});
+
+  useEffect(() => {
+    if (!adId) return;
+    let active = true;
+    setLoading(true);
+    adminFetch<{ ad: Advertisement; galleryImages: string[] }>(
+      `/api/admin/ads/${adId}`,
+      getFreshToken
+    )
+      .then((res) => {
+        if (!active) return;
+        const a = res.ad;
+        setAdvertisementType(a.advertisementType);
+        setCategoryId(a.categoryId);
+        setTitle(a.title);
+        setDescription(a.description);
+        setMainImage(a.mainImage || '');
+        setGalleryImages(res.galleryImages || []);
+        setPrice(a.price ?? '');
+        setOldPrice(a.oldPrice ?? '');
+        setCurrency(a.currency || settings.default_currency || 'ر.ي');
+        setCity(a.city || '');
+        setLocation(a.location || '');
+        setAdvertiserName(a.advertiserName || '');
+        setContactPhone(a.contactPhone || '');
+        setWhatsapp(a.whatsapp || '');
+        setExternalUrl(a.externalUrl || '');
+        setIsFeatured(a.isFeatured);
+        setStatus(a.status);
+        setSortOrder(a.sortOrder ?? 0);
+        setStartAt(toLocalDatetimeInput(a.startAt));
+        if (a.expiresAt) {
+          setExpiryMode('manual');
+          setExpiresAt(toLocalDatetimeInput(a.expiresAt));
+        } else {
+          setExpiryMode('none');
+          setExpiresAt('');
+        }
+        setCustomFields(a.customFields || {});
+      })
+      .catch((err) => {
+        showToast(err?.message || 'تعذر تحميل بيانات الإعلان', 'error');
+        onClose();
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [adId, getFreshToken, onClose, showToast]);
+
+  const setCF = (key: string, val: string) => {
+    setCustomFields((prev) => ({ ...prev, [key]: val }));
+  };
+
+  const handleGalleryUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    try {
+      const uploaded: string[] = [];
+      for (const f of Array.from(files)) {
+        const url = await uploadAdminImage(f, getFreshToken);
+        uploaded.push(url);
+      }
+      setGalleryImages((prev) => [...prev, ...uploaded]);
+      showToast('تم رفع صور المعرض بنجاح', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'فشل رفع إحدى الصور', 'error');
+    }
+    e.target.value = '';
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const payload: Record<string, any> = {
+        advertisementType,
+        categoryId: Number(categoryId),
+        title,
+        description,
+        mainImage: mainImage || null,
+        galleryImages,
+        price: price === '' ? null : Number(price),
+        oldPrice: oldPrice === '' ? null : Number(oldPrice),
+        currency,
+        city: city || null,
+        location: location || null,
+        advertiserName: advertiserName || null,
+        contactPhone: contactPhone || null,
+        whatsapp: whatsapp || null,
+        externalUrl: externalUrl || null,
+        customFields,
+        isFeatured,
+        status,
+        sortOrder: Number(sortOrder) || 0,
+        startAt: startAt ? new Date(startAt).toISOString() : new Date().toISOString(),
+        expiresAt:
+          expiryMode === 'manual' && expiresAt ? new Date(expiresAt).toISOString() : null,
+        durationDays: expiryMode === 'days' ? Number(durationDays) || 14 : null,
+      };
+
+      const url = adId ? `/api/admin/ads/${adId}` : '/api/admin/ads';
+      const method = adId ? 'PATCH' : 'POST';
+      const res = await adminFetch<{ message: string }>(url, getFreshToken, {
+        method,
+        body: JSON.stringify(payload),
+      });
+      showToast(res.message || 'تم حفظ الإعلان بنجاح', 'success');
+      onSaved();
+    } catch (err: any) {
+      showToast(err?.message || 'تعذر حفظ الإعلان', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-0 sm:p-6 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="bg-white rounded-none sm:rounded-2xl border-0 sm:border sm:border-slate-200 shadow-2xl w-full max-w-4xl h-full sm:h-auto sm:max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Header */}
+        <div className="px-4 py-3 sm:px-6 sm:py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70 shrink-0">
+          <h2 className="font-display text-base sm:text-lg font-extrabold text-slate-900 truncate">
+            {adId ? 'تعديل الإعلان' : 'إضافة إعلان جديد'}
+          </h2>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPreviewMode((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl text-xs font-bold border transition-colors ${
+                previewMode
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-white text-slate-900 border-slate-200 hover:bg-slate-100'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>{previewMode ? 'التحرير' : 'معاينة'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-200/60 flex items-center justify-center"
+              aria-label="إغلاق"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        {loading ? (
+          <div className="p-12 flex items-center justify-center">
+            <Loader2 className="w-7 h-7 animate-spin text-[#2563EB]" />
+          </div>
+        ) : previewMode ? (
+          <div className="p-6 overflow-y-auto space-y-5">
+            <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 text-xs font-semibold text-amber-900">
+              معاينة شكل الإعلان قبل الحفظ والنشر
+            </div>
+            <div className="aspect-[16/7] rounded-2xl overflow-hidden bg-slate-100 border border-slate-200">
+              <SafeImage
+                src={mainImage}
+                alt={title || 'معاينة'}
+                fallbackLabel={title || 'بدون صورة'}
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-[#2563EB]">
+                {AD_TYPE_LABELS[advertisementType]} {city ? `· ${city}` : ''}
+              </div>
+              <h3 className="font-display text-2xl font-extrabold text-[#172554]">
+                {title || 'عنوان الإعلان'}
+              </h3>
+              {price && (
+                <div className="text-xl font-extrabold text-[#2563EB] tabular-nums">
+                  {formatPrice(price, currency)}
+                </div>
+              )}
+              <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line pt-2">
+                {description || 'وصف الإعلان سيظهر هنا...'}
+              </p>
+            </div>
+          </div>
+        ) : (
+          <form id="admin-ad-form" onSubmit={handleSubmit} className="p-4 sm:p-6 overflow-y-auto flex-1 space-y-6">
+            {/* Step 1: Ad Type Selector */}
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-slate-700">نوع الإعلان *</label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                {(Object.entries(AD_TYPE_LABELS) as Array<[AdType, string]>).map(
+                  ([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setAdvertisementType(key)}
+                      className={`py-2.5 px-3 rounded-xl text-xs font-bold border transition-all ${
+                        advertisementType === key
+                          ? 'bg-[#2563EB] text-white border-[#2563EB] shadow-xs'
+                          : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+
+            {/* Primary Shared Fields */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  {advertisementType === 'job'
+                    ? 'عنوان إعلان الوظيفة *'
+                    : advertisementType === 'product'
+                    ? 'اسم المنتج *'
+                    : advertisementType === 'store'
+                    ? 'اسم المتجر / الشركة *'
+                    : advertisementType === 'service'
+                    ? 'اسم الخدمة *'
+                    : 'عنوان الإعلان *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:bg-white focus:border-[#2563EB] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">التصنيف *</label>
+                <select
+                  value={categoryId}
+                  onChange={(e) => setCategoryId(Number(e.target.value))}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:bg-white focus:border-[#2563EB] focus:outline-none"
+                >
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Type-Specific Smart Fields */}
+            {advertisementType === 'job' && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-4">
+                <div className="text-xs font-extrabold text-[#172554]">حقول إعلان الوظيفة</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      المسمى الوظيفي
+                    </label>
+                    <input
+                      type="text"
+                      value={customFields.jobTitle || ''}
+                      onChange={(e) => setCF('jobTitle', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      اسم الشركة أو الجهة
+                    </label>
+                    <input
+                      type="text"
+                      value={customFields.companyName || ''}
+                      onChange={(e) => {
+                        setCF('companyName', e.target.value);
+                        setAdvertiserName(e.target.value);
+                      }}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">مكان العمل</label>
+                    <input
+                      type="text"
+                      value={customFields.workLocation || ''}
+                      onChange={(e) => setCF('workLocation', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      الراتب (إن وجد)
+                    </label>
+                    <input
+                      type="text"
+                      value={customFields.salary || ''}
+                      onChange={(e) => setCF('salary', e.target.value)}
+                      placeholder="مثال: 150,000 ر.ي أو 500 $"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">نوع الدوام</label>
+                    <select
+                      value={customFields.employmentType || ''}
+                      onChange={(e) => setCF('employmentType', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    >
+                      <option value="">اختر...</option>
+                      <option value="دوام كامل">دوام كامل</option>
+                      <option value="دوام جزئي">دوام جزئي</option>
+                      <option value="عن بُعد">عن بُعد</option>
+                      <option value="عمل مرن / تعاقد">عمل مرن / تعاقد</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">الخبرات</label>
+                    <input
+                      type="text"
+                      value={customFields.experience || ''}
+                      onChange={(e) => setCF('experience', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-3">
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      المؤهلات المطلوبة
+                    </label>
+                    <input
+                      type="text"
+                      value={customFields.qualifications || ''}
+                      onChange={(e) => setCF('qualifications', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      طريقة التقديم
+                    </label>
+                    <input
+                      type="text"
+                      value={customFields.applyMethod || ''}
+                      onChange={(e) => setCF('applyMethod', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      رابط التقديم
+                    </label>
+                    <input
+                      type="url"
+                      value={customFields.applyLink || ''}
+                      onChange={(e) => setCF('applyLink', e.target.value)}
+                      placeholder="https://..."
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {advertisementType === 'product' && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-4">
+                <div className="text-xs font-extrabold text-[#172554]">حقول إعلان المنتج</div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">حالة المنتج</label>
+                    <select
+                      value={customFields.productCondition || ''}
+                      onChange={(e) => setCF('productCondition', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    >
+                      <option value="">اختر...</option>
+                      <option value="جديد">جديد</option>
+                      <option value="مستعمل - كالجديد">مستعمل - كالجديد</option>
+                      <option value="مستعمل">مستعمل</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">اسم المتجر</label>
+                    <input
+                      type="text"
+                      value={customFields.storeName || ''}
+                      onChange={(e) => {
+                        setCF('storeName', e.target.value);
+                        setAdvertiserName(e.target.value);
+                      }}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">رابط المنتج</label>
+                    <input
+                      type="url"
+                      value={customFields.productLink || ''}
+                      onChange={(e) => setCF('productLink', e.target.value)}
+                      placeholder="https://..."
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {advertisementType === 'store' && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-4">
+                <div className="text-xs font-extrabold text-[#172554]">حقول إعلان المتجر</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">نوع النشاط</label>
+                    <input
+                      type="text"
+                      value={customFields.businessType || ''}
+                      onChange={(e) => setCF('businessType', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">العنوان</label>
+                    <input
+                      type="text"
+                      value={customFields.address || ''}
+                      onChange={(e) => {
+                        setCF('address', e.target.value);
+                        setLocation(e.target.value);
+                      }}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      روابط التواصل الاجتماعي للمتجر
+                    </label>
+                    <input
+                      type="text"
+                      value={customFields.socialLinksText || ''}
+                      onChange={(e) => setCF('socialLinksText', e.target.value)}
+                      placeholder="انستغرام / سناب / الموقع..."
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+                <ImageUploadField
+                  label="صورة الغلاف للمتجر"
+                  value={customFields.coverImage || ''}
+                  onChange={(url) => setCF('coverImage', url)}
+                />
+              </div>
+            )}
+
+            {advertisementType === 'real_estate' && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-4">
+                <div className="text-xs font-extrabold text-[#172554]">حقول إعلان العقار</div>
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">نوع العقار</label>
+                    <input
+                      type="text"
+                      value={customFields.propertyType || ''}
+                      onChange={(e) => setCF('propertyType', e.target.value)}
+                      placeholder="فيلا / شقة / أرض"
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">نوع العملية</label>
+                    <select
+                      value={customFields.dealType || ''}
+                      onChange={(e) => setCF('dealType', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    >
+                      <option value="">اختر...</option>
+                      <option value="بيع">بيع</option>
+                      <option value="إيجار">إيجار</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">المساحة (م²)</label>
+                    <input
+                      type="text"
+                      value={customFields.areaSqm || ''}
+                      onChange={(e) => setCF('areaSqm', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">عدد الغرف</label>
+                    <input
+                      type="text"
+                      value={customFields.rooms || ''}
+                      onChange={(e) => setCF('rooms', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">الحمامات</label>
+                    <input
+                      type="text"
+                      value={customFields.bathrooms || ''}
+                      onChange={(e) => setCF('bathrooms', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {advertisementType === 'service' && (
+              <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-4">
+                <div className="text-xs font-extrabold text-[#172554]">حقول إعلان الخدمة</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      اسم مقدم الخدمة
+                    </label>
+                    <input
+                      type="text"
+                      value={customFields.providerName || ''}
+                      onChange={(e) => {
+                        setCF('providerName', e.target.value);
+                        setAdvertiserName(e.target.value);
+                      }}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">نطاق الخدمة</label>
+                    <input
+                      type="text"
+                      value={customFields.serviceScope || ''}
+                      onChange={(e) => setCF('serviceScope', e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Description */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                {advertisementType === 'job'
+                  ? 'تفاصيل الوظيفة *'
+                  : advertisementType === 'real_estate'
+                  ? 'تفاصيل العقار *'
+                  : 'التفاصيل والوصف *'}
+              </label>
+              <textarea
+                required
+                rows={4}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:bg-white focus:border-[#2563EB] focus:outline-none"
+              />
+            </div>
+
+            {/* Pricing (hidden only for store if not needed, still optional everywhere except store) */}
+            {advertisementType !== 'store' && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    {advertisementType === 'job' ? 'الراتب الرقمي (اختياري)' : 'السعر (اختياري)'}
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm tabular-nums"
+                  />
+                </div>
+                {advertisementType === 'product' || advertisementType === 'real_estate' || advertisementType === 'service' || advertisementType === 'general' ? (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      السعر السابق (اختياري)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={oldPrice}
+                      onChange={(e) => setOldPrice(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm tabular-nums"
+                    />
+                  </div>
+                ) : null}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">العملة</label>
+                  <select
+                    value={currency}
+                    onChange={(e) => setCurrency(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:bg-white focus:border-[#2563EB] focus:outline-none"
+                  >
+                    {CURRENCY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {/* Location & Contact */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">المدينة</label>
+                <select
+                  value={city}
+                  onChange={(e) => setCity(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+                >
+                  <option value="">غير محددة</option>
+                  {cities.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  الحي / الموقع التفصيلي
+                </label>
+                <input
+                  type="text"
+                  value={location}
+                  onChange={(e) => setLocation(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  اسم المعلن / الجهة
+                </label>
+                <input
+                  type="text"
+                  value={advertiserName}
+                  onChange={(e) => setAdvertiserName(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">رقم التواصل</label>
+                <input
+                  type="tel"
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  واتساب (بالصيغة الدولية)
+                </label>
+                <input
+                  type="tel"
+                  value={whatsapp}
+                  onChange={(e) => setWhatsapp(e.target.value)}
+                  placeholder="96777xxxxxxxx"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+                />
+              </div>
+              {advertisementType === 'general' && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    الرابط الخارجي
+                  </label>
+                  <input
+                    type="url"
+                    value={externalUrl}
+                    onChange={(e) => setExternalUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Images */}
+            <div className="space-y-4 pt-2 border-t border-slate-100">
+              <ImageUploadField
+                label={
+                  advertisementType === 'store'
+                    ? 'شعار المتجر / الصورة الرئيسية'
+                    : advertisementType === 'job'
+                    ? 'صورة الإعلان أو شعار الجهة'
+                    : 'الصورة الرئيسية للإعلان'
+                }
+                value={mainImage}
+                onChange={setMainImage}
+              />
+
+              {advertisementType !== 'job' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-slate-700">صور إضافية للمعرض</label>
+                    <label className="inline-flex items-center gap-1 text-xs font-bold text-[#2563EB] cursor-pointer hover:underline">
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>رفع صور للمعرض</span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        onChange={handleGalleryUpload}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                  {galleryImages.length > 0 && (
+                    <div className="flex flex-wrap gap-2.5">
+                      {galleryImages.map((gUrl, idx) => (
+                        <div
+                          key={idx}
+                          className="relative w-24 h-20 rounded-xl overflow-hidden border border-slate-200"
+                        >
+                          <SafeImage src={gUrl} alt="" className="w-full h-full object-cover" />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="absolute top-1 left-1 bg-red-600 text-white rounded-md p-0.5"
+                            aria-label="حذف الصورة"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Schedule & Publishing Settings */}
+            <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-4">
+              <div className="text-xs font-extrabold text-[#172554]">
+                مدة الإعلان والنشر والعد التنازلي
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    تاريخ بداية النشر
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={startAt}
+                    onChange={(e) => setStartAt(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    تحديد تاريخ الانتهاء
+                  </label>
+                  <select
+                    value={expiryMode}
+                    onChange={(e) => setExpiryMode(e.target.value as 'days' | 'manual' | 'none')}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-xs"
+                  >
+                    <option value="days">مدة بالأيام من تاريخ البداية</option>
+                    <option value="manual">تحديد التاريخ والوقت يدوياً</option>
+                    <option value="none">بدون تاريخ انتهاء</option>
+                  </select>
+                </div>
+                {expiryMode === 'days' && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      عدد الأيام
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={durationDays}
+                      onChange={(e) => setDurationDays(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm tabular-nums"
+                    />
+                  </div>
+                )}
+                {expiryMode === 'manual' && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-600 mb-1">
+                      تاريخ ووقت الانتهاء
+                    </label>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={expiresAt}
+                      onChange={(e) => setExpiresAt(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-xs"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">الحالة</label>
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value as AdStatus)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm"
+                  >
+                    <option value="active">نشر فوراً (نشط)</option>
+                    <option value="draft">حفظ كمسودة</option>
+                    <option value="paused">متوقف مؤقتاً</option>
+                    <option value="archived">مؤرشف</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    ترتيب الظهور (الأصغر أولاً)
+                  </label>
+                  <input
+                    type="number"
+                    value={sortOrder}
+                    onChange={(e) => setSortOrder(Number(e.target.value))}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm tabular-nums"
+                  />
+                </div>
+                <div className="flex items-end pb-2">
+                  <label className="inline-flex items-center gap-2 text-sm font-bold text-[#172554] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isFeatured}
+                      onChange={(e) => setIsFeatured(e.target.checked)}
+                      className="rounded border-slate-300 text-[#2563EB]"
+                    />
+                    <span>تحديد كإعلان مميز</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+          </form>
+        )}
+
+        {/* Fixed Modal Footer Actions */}
+        {!loading && !previewMode && (
+          <div className="shrink-0 px-4 py-3 sm:px-6 sm:py-4 bg-white border-t border-slate-200 flex items-center justify-end gap-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:pb-4">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 sm:px-5 min-h-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold"
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              form="admin-ad-form"
+              disabled={saving}
+              className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-6 min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold disabled:opacity-60"
+            >
+              <Save className="w-4 h-4" />
+              <span>{saving ? 'جاري الحفظ...' : adId ? 'حفظ التعديلات' : 'حفظ الإعلان'}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

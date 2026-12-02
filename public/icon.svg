@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="daleelBg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="daleelGold" x1="150" y1="120" x2="362" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#daleelBg)"/>
+  <rect x="28" y="28" width="456" height="456" rx="92" stroke="#2563EB" stroke-opacity="0.45" stroke-width="6"/>
+  <!-- Compass / Guide Pin Emblem -->
+  <path d="M256 96C184.203 96 126 154.203 126 226C126 312.5 232.5 404.5 248.2 417.6C252.7 421.4 259.3 421.4 263.8 417.6C279.5 404.5 386 312.5 386 226C386 154.203 327.797 96 256 96Z" fill="#2563EB" fill-opacity="0.28" stroke="url(#daleelGold)" stroke-width="14"/>
+  <!-- Inner Diamond Star / Guide Compass -->
+  <path d="M256 144L282.5 203.5L342 230L282.5 256.5L256 316L229.5 256.5L170 230L229.5 203.5L256 144Z" fill="url(#daleelGold)"/>
+  <circle cx="256" cy="230" r="24" fill="#172554"/>
+  <circle cx="256" cy="230" r="10" fill="#FFFFFF"/>
+</svg>

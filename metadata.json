@@ -1,0 +1,8 @@
+{
+  "name": "دليل | DALEEL",
+  "description": "دليلك للإعلانات والفرص والخدمات — منصة إعلانية عربية متكاملة",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
