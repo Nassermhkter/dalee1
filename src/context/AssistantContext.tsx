@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useMemo, useRef, useStat
 import { AdType, AiChatMessage } from '../types/daleel.ts';
 import { useRouter } from '../lib/router.tsx';
 import { usePlatform } from './PlatformContext.tsx';
+import { useMascot } from './MascotContext.tsx';
 
 export interface AssistantRequestContext {
   adSlug?: string;
@@ -38,12 +39,23 @@ const VALID_AD_TYPES = new Set<string>(['job', 'product', 'store', 'real_estate'
 export function AssistantProvider({ children }: { children: React.ReactNode }) {
   const { pathname, search } = useRouter();
   const { aiAssistant } = usePlatform();
+  const { triggerMascotEvent, clearMascotEvent } = useMascot();
 
-  const [isOpen, setIsOpen] = useState<boolean>(false);
+  const [isOpen, setIsOpenState] = useState<boolean>(false);
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const messagesRef = useRef<AiChatMessage[]>([]);
   messagesRef.current = messages;
+
+  const setIsOpen = useCallback(
+    (open: boolean) => {
+      setIsOpenState(open);
+      if (open) {
+        triggerMascotEvent('assistant_open');
+      }
+    },
+    [triggerMascotEvent]
+  );
 
   const routeContext = useMemo<AssistantRequestContext>(() => {
     const cleanPath = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
@@ -89,6 +101,11 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
 
       setMessages((prev) => [...prev, userMsg]);
       setIsLoading(true);
+      triggerMascotEvent('assistant_processing', { force: true });
+
+      const searchingTimer = window.setTimeout(() => {
+        triggerMascotEvent('assistant_searching', { force: true });
+      }, 650);
 
       try {
         const mergedContext = { ...routeContext, ...(customContext || {}) };
@@ -106,17 +123,30 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
           throw new Error(data.error || `تعذر الحصول على رد من ${aiAssistant.name}`);
         }
 
+        const replyText: string = data.reply || 'عذراً، لم أتمكن من صياغة إجابة.';
+        const recAds = Array.isArray(data.recommendedAds) ? data.recommendedAds : [];
+
         const botMsg: AiChatMessage = {
           id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           role: 'assistant',
-          text: data.reply || 'عذراً، لم أتمكن من صياغة إجابة.',
-          recommendedAds: Array.isArray(data.recommendedAds) ? data.recommendedAds : [],
+          text: replyText,
+          recommendedAds: recAds,
           followUpSuggestions: Array.isArray(data.followUpSuggestions)
             ? data.followUpSuggestions
             : [],
           createdAt: new Date().toISOString(),
         };
         setMessages((prev) => [...prev, botMsg]);
+
+        clearMascotEvent('assistant_processing');
+        clearMascotEvent('assistant_searching');
+
+        const looksEmpty =
+          recAds.length === 0 &&
+          /لا تتوفر|لم أجد|عذراً،\s*لم\s*أتمكن|لا توجد إعلانات مطابقة/i.test(replyText);
+        triggerMascotEvent(looksEmpty ? 'assistant_no_answer' : 'assistant_success', {
+          force: true,
+        });
       } catch (err: any) {
         const errMsg: AiChatMessage = {
           id: `e-${Date.now()}`,
@@ -126,11 +156,15 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
           createdAt: new Date().toISOString(),
         };
         setMessages((prev) => [...prev, errMsg]);
+        clearMascotEvent('assistant_processing');
+        clearMascotEvent('assistant_searching');
+        triggerMascotEvent('assistant_error', { force: true });
       } finally {
+        window.clearTimeout(searchingTimer);
         setIsLoading(false);
       }
     },
-    [isLoading, routeContext, aiAssistant.name]
+    [isLoading, routeContext, aiAssistant.name, triggerMascotEvent, clearMascotEvent]
   );
 
   const openAssistant = useCallback(
@@ -140,7 +174,7 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
         void sendMessage(autoPrompt, customContext);
       }
     },
-    [sendMessage]
+    [setIsOpen, sendMessage]
   );
 
   const clearMessages = useCallback(() => {

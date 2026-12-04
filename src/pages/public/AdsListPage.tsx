@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Search, SlidersHorizontal, RotateCcw, LayoutGrid, Grid2X2, List, Bot } from 'lucide-react';
+import { Search, SlidersHorizontal, RotateCcw, LayoutGrid, Grid2X2, List, Bot, Layers } from 'lucide-react';
 import { usePlatform } from '../../context/PlatformContext.tsx';
 import { useAssistant } from '../../context/AssistantContext.tsx';
 import { useRouter } from '../../lib/router.tsx';
@@ -7,6 +7,7 @@ import { Advertisement } from '../../types/daleel.ts';
 import { AD_TYPE_LABELS, CURRENCY_OPTIONS } from '../../lib/format.ts';
 import { AdCard } from '../../components/common/AdCard.tsx';
 import { BannerStrip } from '../../components/common/BannerStrip.tsx';
+import { CategoryVisual } from '../../components/common/CategoryIcon.tsx';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
 
 type ViewMode = 'grid' | 'compact' | 'list';
@@ -69,7 +70,7 @@ export function AdsListPage({ categorySlug }: { categorySlug?: string }) {
     qs.set('page', String(page));
     qs.set('limit', '12');
 
-    fetch(`/api/public/ads?${qs.toString()}`)
+    fetch(`/api/public/ads?${qs.toString()}`, { cache: 'no-store' })
       .then(async (res) => {
         const json = await res.json();
         if (!res.ok) throw new Error(json.error || 'تعذر تحميل الإعلانات');
@@ -235,6 +236,74 @@ export function AdsListPage({ categorySlug }: { categorySlug?: string }) {
         </div>
       </div>
 
+      {/* Explore Categories Section (Organized inside Ads Page) */}
+      {!categorySlug && categories.length > 0 && (
+        <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-slate-600" />
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900">
+                استكشاف التصنيفات
+              </h2>
+            </div>
+            {category && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCategory('');
+                  setPage(1);
+                }}
+                className="text-xs font-bold text-slate-700 hover:text-slate-900 hover:underline whitespace-nowrap"
+              >
+                عرض كل التصنيفات
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-2 sm:gap-3">
+            {categories.map((cat) => {
+              const isSelected = category === cat.slug || category === String(cat.id);
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setCategory(isSelected ? '' : cat.slug);
+                    setPage(1);
+                  }}
+                  className={`group rounded-xl border p-2.5 sm:p-3 flex flex-col items-center text-center transition-all ${
+                    isSelected
+                      ? 'bg-slate-900 border-slate-900 text-white shadow-xs'
+                      : 'bg-[#F8FAFC] border-slate-200/80 hover:bg-white hover:border-slate-300 text-slate-900'
+                  }`}
+                >
+                  <div className={isSelected ? 'brightness-0 invert' : ''}>
+                    <CategoryVisual
+                      icon={cat.icon}
+                      image={cat.image}
+                      name={cat.name}
+                      mode={uiDisplayConfig.categoryDisplayMode}
+                      shape={uiDisplayConfig.categoryIconShape}
+                      size="sm"
+                      className="mb-1.5"
+                    />
+                  </div>
+                  <div className="font-display text-[11px] sm:text-xs font-bold line-clamp-1 leading-snug">
+                    {cat.name}
+                  </div>
+                  <div
+                    className={`text-[10px] mt-0.5 tabular-nums ${
+                      isSelected ? 'text-slate-300' : 'text-slate-400'
+                    }`}
+                  >
+                    {cat.activeCount ?? 0} إعلان
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Filters Toolbar */}
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
         <div className="flex items-center justify-between">
@@ -331,6 +400,7 @@ export function AdsListPage({ categorySlug }: { categorySlug?: string }) {
           >
             <option value="featured_newest">المميزة أولاً</option>
             <option value="newest">الأحدث</option>
+            <option value="oldest">الأقدم</option>
             <option value="price_asc">السعر: من الأقل</option>
             <option value="price_desc">السعر: من الأعلى</option>
             <option value="most_viewed">الأكثر مشاهدة</option>

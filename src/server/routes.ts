@@ -1,3 +1,6 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import multer from 'multer';
 import sharp from 'sharp';
@@ -19,6 +22,8 @@ import {
 import { db } from '../db/index.ts';
 import {
   administrators,
+  advertisementCredits,
+  advertisementEditRequests,
   advertisementImages,
   advertisementRequests,
   advertisements,
@@ -28,12 +33,16 @@ import {
   banners,
   categories,
   contactMessages,
+  customers,
   mediaFiles,
+  notifications,
   offers,
   pages,
+  paymentTransactions,
   settings,
   socialLinks,
 } from '../db/schema.ts';
+import { registerCustomerRoutes } from './customerRoutes.ts';
 import {
   type AuthRequest,
   createCustomAdminToken,
@@ -51,10 +60,12 @@ import {
   DEFAULT_AI_SUGGESTED_QUESTIONS,
   DEFAULT_AI_WELCOME,
   DEFAULT_CITIES,
+  DEFAULT_HERO_BACKGROUND_CONFIG,
   DEFAULT_HOME_SECTIONS,
   DEFAULT_UI_DISPLAY_CONFIG,
   DEFAULT_WHATS_NEW_CONFIG,
   ensureInitialData,
+  mergeHomeSectionsWithDefaults,
 } from './seed.ts';
 import {
   AssistantApiError,
@@ -62,6 +73,8 @@ import {
   runDaleelAssistant,
   toPublicAssistantConfig,
 } from './assistant.ts';
+import { getPublishedMascotBundle } from './mascot.ts';
+import { registerMascotRoutes } from './mascotRoutes.ts';
 import {
   AD_STATUSES,
   adminChangePasswordSchema,
@@ -76,7 +89,9 @@ import {
   categoryInputSchema,
   contactMessageInputSchema,
   createArabicSlug,
+  heroBackgroundConfigSchema,
   isSafeUrl,
+  notificationInputSchema,
   offerInputSchema,
   pageInputSchema,
   publicAssistantChatSchema,
@@ -84,21 +99,8 @@ import {
   validateCustomFields,
 } from './validation.ts';
 
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB
-    files: 1,
-  },
-});
-
-const uploadVideo = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 20 * 1024 * 1024, // 20MB
-    files: 1,
-  },
-});
+const MEDIA_STORAGE_DIR = path.resolve(process.cwd(), 'storage/media');
+fs.mkdirSync(MEDIA_STORAGE_DIR, { recursive: true });
 
 const ALLOWED_VIDEO_MIMES: Record<string, string> = {
   'video/mp4': 'mp4',
@@ -106,6 +108,73 @@ const ALLOWED_VIDEO_MIMES: Record<string, string> = {
   'video/quicktime': 'mov',
   'video/ogg': 'ogv',
 };
+
+const STREAM_MIME_BY_EXT: Record<string, string> = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  ogv: 'video/ogg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+};
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 12 * 1024 * 1024, // 12MB (allows animated GIFs as well as static images)
+    files: 1,
+  },
+});
+
+const uploadVideo = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      fs.mkdirSync(MEDIA_STORAGE_DIR, { recursive: true });
+      cb(null, MEDIA_STORAGE_DIR);
+    },
+    filename: (_req, file, cb) => {
+      const ext = ALLOWED_VIDEO_MIMES[(file.mimetype || '').toLowerCase()] || 'bin';
+      cb(null, `${crypto.randomUUID()}.${ext}`);
+    },
+  }),
+  limits: {
+    fileSize: 45 * 1024 * 1024, // 45MB streamed directly to disk (never DB binary)
+    files: 1,
+  },
+  fileFilter: (_req, file, cb) => {
+    const mime = (file.mimetype || '').toLowerCase();
+    if (!ALLOWED_VIDEO_MIMES[mime]) {
+      cb(new Error('صيغة الفيديو غير مدعومة. يُسمح فقط بملفات MP4 وWebM.'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+async function hasValidVideoSignature(filePath: string, ext: string): Promise<boolean> {
+  try {
+    const fd = await fs.promises.open(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(32);
+      const { bytesRead } = await fd.read(buf, 0, 32, 0);
+      if (bytesRead < 8) return false;
+      if (ext === 'mp4' || ext === 'mov') {
+        return buf.subarray(4, 8).toString('ascii') === 'ftyp';
+      }
+      if (ext === 'webm') {
+        return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+      }
+      if (ext === 'ogv') {
+        return buf.subarray(0, 4).toString('ascii') === 'OggS';
+      }
+      return false;
+    } finally {
+      await fd.close();
+    }
+  } catch {
+    return false;
+  }
+}
 
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 
@@ -139,6 +208,24 @@ function checkAssistantRateLimit(ip: string): boolean {
   return true;
 }
 
+const publicUploadRateMap = new Map<string, { count: number; resetAt: number }>();
+
+function checkPublicUploadRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = publicUploadRateMap.get(ip);
+  if (!entry || entry.resetAt <= now) {
+    publicUploadRateMap.set(ip, { count: 1, resetAt: now + 15 * 60 * 1000 });
+    return true;
+  }
+  if (entry.count >= 10) return false;
+  entry.count += 1;
+  return true;
+}
+
+function normalizePhoneDigits(raw: string | null | undefined): string {
+  return (raw || '').replace(/[^0-9]/g, '');
+}
+
 async function logAudit(
   adminEmail: string,
   action: string,
@@ -168,6 +255,29 @@ async function getSettingsMap(): Promise<Record<string, string>> {
   return map;
 }
 
+async function createPlatformNotification(params: {
+  recipientType: 'customer' | 'admin' | 'all';
+  notificationType: 'ad_new' | 'offer_new' | 'request_new' | 'message_new' | 'announcement';
+  title: string;
+  body: string;
+  linkUrl?: string | null;
+  playSound?: boolean;
+}) {
+  try {
+    await db.insert(notifications).values({
+      recipientType: params.recipientType,
+      notificationType: params.notificationType,
+      title: params.title.slice(0, 200),
+      body: params.body.slice(0, 2000),
+      linkUrl: params.linkUrl || null,
+      playSound: params.playSound ?? true,
+      isActive: true,
+    });
+  } catch (err) {
+    console.error('Notification insert error:', err);
+  }
+}
+
 function safeJsonParse<T>(raw: string | undefined, fallback: T): T {
   if (!raw) return fallback;
   try {
@@ -175,6 +285,63 @@ function safeJsonParse<T>(raw: string | undefined, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function resolveHeroBackgroundConfig(settingsMap: Record<string, string>) {
+  if (settingsMap.hero_background_config) {
+    const raw = safeJsonParse<unknown>(settingsMap.hero_background_config, null);
+    const parsed = heroBackgroundConfigSchema.safeParse(raw);
+    if (parsed.success) {
+      return parsed.data;
+    }
+  }
+
+  // Graceful fallback migration from legacy hero settings if hero_background_config was not configured yet
+  const legacyType = settingsMap.hero_media_type;
+  const legacyVideo = (settingsMap.hero_video || '').trim();
+  const legacyImage = (settingsMap.hero_image || '').trim();
+  const defaultSkyline = '/src/assets/images/hero_daleel_skyline_1796196264236.jpg';
+
+  if (legacyType === 'video' && legacyVideo && isSafeUrl(legacyVideo)) {
+    return {
+      ...DEFAULT_HERO_BACKGROUND_CONFIG,
+      desktop: {
+        ...DEFAULT_HERO_BACKGROUND_CONFIG.desktop,
+        mediaType: 'video' as const,
+        mediaUrl: legacyVideo,
+      },
+      mobile: {
+        ...DEFAULT_HERO_BACKGROUND_CONFIG.mobile,
+        mediaType: 'video' as const,
+        mediaUrl: legacyVideo,
+      },
+    };
+  }
+
+  if (legacyType === 'image' && legacyImage && legacyImage !== defaultSkyline && isSafeUrl(legacyImage)) {
+    return {
+      ...DEFAULT_HERO_BACKGROUND_CONFIG,
+      desktop: {
+        ...DEFAULT_HERO_BACKGROUND_CONFIG.desktop,
+        mediaType: 'image' as const,
+        mediaUrl: legacyImage,
+      },
+      mobile: {
+        ...DEFAULT_HERO_BACKGROUND_CONFIG.mobile,
+        mediaType: 'image' as const,
+        mediaUrl: legacyImage,
+      },
+    };
+  }
+
+  if (legacyType === 'none') {
+    return {
+      ...DEFAULT_HERO_BACKGROUND_CONFIG,
+      enabled: false,
+    };
+  }
+
+  return DEFAULT_HERO_BACKGROUND_CONFIG;
 }
 
 function activeAdCondition(now: Date) {
@@ -191,6 +358,84 @@ function activeWindowCondition(startCol: any, expiresCol: any, isActiveCol: any,
     or(isNull(startCol), lte(startCol, now)),
     or(isNull(expiresCol), sql`${expiresCol} > ${now}`)
   );
+}
+
+async function getPublicOffersList(now: Date) {
+  const offerRows = await db
+    .select({
+      id: offers.id,
+      title: offers.title,
+      description: offers.description,
+      imageUrl: offers.imageUrl,
+      oldPrice: offers.oldPrice,
+      newPrice: offers.newPrice,
+      currency: offers.currency,
+      startAt: offers.startAt,
+      expiresAt: offers.expiresAt,
+      providerName: offers.providerName,
+      advertisementId: offers.advertisementId,
+      adSlug: advertisements.slug,
+      adTitle: advertisements.title,
+      advertiserName: advertisements.advertiserName,
+      city: advertisements.city,
+      contactPhone: advertisements.contactPhone,
+      whatsapp: advertisements.whatsapp,
+    })
+    .from(offers)
+    .leftJoin(advertisements, eq(offers.advertisementId, advertisements.id))
+    .where(activeWindowCondition(offers.startAt, offers.expiresAt, offers.isActive, now))
+    .orderBy(desc(offers.id));
+
+  const linkedAdIds = new Set(
+    offerRows.map((o) => o.advertisementId).filter((v): v is number => typeof v === 'number')
+  );
+
+  // Also automatically surface active ads published under the "العروض والخصومات" category
+  const offerCategoryAds = await db
+    .select({
+      id: advertisements.id,
+      title: advertisements.title,
+      slug: advertisements.slug,
+      description: advertisements.description,
+      mainImage: advertisements.mainImage,
+      oldPrice: advertisements.oldPrice,
+      price: advertisements.price,
+      currency: advertisements.currency,
+      startAt: advertisements.startAt,
+      expiresAt: advertisements.expiresAt,
+      advertiserName: advertisements.advertiserName,
+      city: advertisements.city,
+      contactPhone: advertisements.contactPhone,
+      whatsapp: advertisements.whatsapp,
+    })
+    .from(advertisements)
+    .innerJoin(categories, eq(advertisements.categoryId, categories.id))
+    .where(and(activeAdCondition(now), eq(categories.slug, 'العروض-والخصومات')))
+    .orderBy(desc(advertisements.id));
+
+  const mappedAdsAsOffers = offerCategoryAds
+    .filter((ad) => !linkedAdIds.has(ad.id))
+    .map((ad) => ({
+      id: -ad.id,
+      title: ad.title,
+      description: ad.description,
+      imageUrl: ad.mainImage,
+      oldPrice: ad.oldPrice,
+      newPrice: ad.price ?? '0',
+      currency: ad.currency || 'ر.ي',
+      startAt: ad.startAt,
+      expiresAt: ad.expiresAt,
+      providerName: ad.advertiserName,
+      advertisementId: ad.id,
+      adSlug: ad.slug,
+      adTitle: ad.title,
+      advertiserName: ad.advertiserName,
+      city: ad.city,
+      contactPhone: ad.contactPhone,
+      whatsapp: ad.whatsapp,
+    }));
+
+  return [...offerRows, ...mappedAdsAsOffers];
 }
 
 function escapeXml(str: string): string {
@@ -279,6 +524,9 @@ export function registerRoutes(app: Express) {
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (mimeType === 'image/svg+xml') {
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      }
 
       const rangeHeader = req.headers.range;
       if (rangeHeader && rangeHeader.startsWith('bytes=')) {
@@ -309,6 +557,146 @@ export function registerRoutes(app: Express) {
     } catch (error) {
       console.error('Error serving media:', error);
       res.status(500).json({ error: 'تعذر تحميل الملف' });
+    }
+  });
+
+  // Filesystem Media Streaming Route (Videos & Animated GIF/WebP with HTTP Range 206)
+  app.get('/api/media/stream/:filename', async (req: Request, res: Response) => {
+    try {
+      const filename = String(req.params.filename || '');
+      const match = filename.match(/^[a-z0-9-]+\.(mp4|webm|mov|ogv|gif|webp)$/i);
+      if (!match) {
+        return res.status(404).json({ error: 'الملف غير موجود' });
+      }
+      const ext = match[1].toLowerCase();
+      const resolvedPath = path.resolve(MEDIA_STORAGE_DIR, filename);
+      if (!resolvedPath.startsWith(MEDIA_STORAGE_DIR + path.sep)) {
+        return res.status(404).json({ error: 'الملف غير موجود' });
+      }
+
+      const stat = await fs.promises.stat(resolvedPath).catch(() => null);
+      if (!stat || !stat.isFile()) {
+        return res.status(404).json({ error: 'الملف غير موجود' });
+      }
+
+      const total = stat.size;
+      const mimeType = STREAM_MIME_BY_EXT[ext] || 'application/octet-stream';
+
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && rangeHeader.startsWith('bytes=')) {
+        const [startStr, endStr] = rangeHeader.replace(/bytes=/, '').split('-');
+        const start = startStr ? parseInt(startStr, 10) : 0;
+        const end = endStr ? parseInt(endStr, 10) : total - 1;
+
+        if (
+          Number.isNaN(start) ||
+          Number.isNaN(end) ||
+          start < 0 ||
+          end >= total ||
+          start > end
+        ) {
+          res.setHeader('Content-Range', `bytes */${total}`);
+          return res.status(416).end();
+        }
+
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', end - start + 1);
+        const stream = fs.createReadStream(resolvedPath, { start, end });
+        stream.on('error', () => {
+          if (!res.headersSent) res.status(500).end();
+        });
+        return stream.pipe(res);
+      }
+
+      res.setHeader('Content-Length', total);
+      const stream = fs.createReadStream(resolvedPath);
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+      });
+      return stream.pipe(res);
+    } catch (error) {
+      console.error('Error streaming media:', error);
+      res.status(500).json({ error: 'تعذر تحميل الملف' });
+    }
+  });
+
+  // ==========================================
+  // DYNAMIC PWA MANIFEST (SYNCED WITH ADMIN APP ICON)
+  // ==========================================
+  app.get('/manifest.webmanifest', async (_req: Request, res: Response) => {
+    try {
+      await ensureInitialData();
+      const settingsMap = await getSettingsMap();
+      const customAppIcon = (settingsMap.app_icon_url || '').trim();
+      const siteName = (settingsMap.site_name || 'منصة دليل | DALEEL').trim();
+      const shortName = siteName.split('|')[0]?.trim() || 'دليل';
+      const siteDesc = (
+        settingsMap.site_description ||
+        'منصة دليل الشاملة للإعلانات والوظائف والعقارات والخدمات والمتاجر والمنتجات'
+      ).trim();
+
+      const icons = customAppIcon
+        ? [
+            {
+              src: customAppIcon,
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: customAppIcon,
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any maskable',
+            },
+          ]
+        : [
+            {
+              src: '/pwa-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-maskable-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+          ];
+
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.json({
+        id: '/',
+        name: siteName,
+        short_name: shortName,
+        description: siteDesc,
+        lang: 'ar',
+        dir: 'rtl',
+        start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        orientation: 'portrait-primary',
+        theme_color: '#ffffff',
+        background_color: '#f8fafc',
+        icons,
+      });
+    } catch (error) {
+      console.error('Dynamic manifest error:', error);
+      res.status(500).json({ error: 'تعذر تحميل ملف التطبيق' });
     }
   });
 
@@ -344,6 +732,7 @@ export function registerRoutes(app: Express) {
       const urls: Array<{ loc: string; lastmod?: string; priority: string }> = [
         { loc: `${baseUrl}/`, priority: '1.0' },
         { loc: `${baseUrl}/ads`, priority: '0.9' },
+        { loc: `${baseUrl}/offers`, priority: '0.9' },
         { loc: `${baseUrl}/advertise`, priority: '0.8' },
         { loc: `${baseUrl}/contact`, priority: '0.7' },
         { loc: `${baseUrl}/about`, priority: '0.7' },
@@ -397,7 +786,7 @@ export function registerRoutes(app: Express) {
       await syncExpiredAdvertisements();
       const now = new Date();
 
-      const [settingsMap, cats, activeBanners, socials, cmsPages] = await Promise.all([
+      const [settingsMap, cats, activeBanners, socials, cmsPages, mascotBundle] = await Promise.all([
         getSettingsMap(),
         db
           .select()
@@ -419,6 +808,7 @@ export function registerRoutes(app: Express) {
           .from(pages)
           .where(eq(pages.isPublished, true))
           .orderBy(asc(pages.id)),
+        getPublishedMascotBundle(),
       ]);
 
       // Active ad counts per category
@@ -449,9 +839,12 @@ export function registerRoutes(app: Express) {
         serverNow: now.toISOString(),
         settings: publicSettings,
         cities: safeJsonParse<string[]>(settingsMap.cities_list, DEFAULT_CITIES),
-        homeSections: safeJsonParse(settingsMap.home_sections, DEFAULT_HOME_SECTIONS),
+        homeSections: mergeHomeSectionsWithDefaults(
+          safeJsonParse(settingsMap.home_sections, DEFAULT_HOME_SECTIONS)
+        ),
         whatsNewConfig: safeJsonParse(settingsMap.whats_new_config, DEFAULT_WHATS_NEW_CONFIG),
         uiDisplayConfig: safeJsonParse(settingsMap.ui_display_config, DEFAULT_UI_DISPLAY_CONFIG),
+        heroBackground: resolveHeroBackgroundConfig(settingsMap),
         aiAssistant: {
           enabled: settingsMap.ai_assistant_enabled !== 'false',
           name: settingsMap.ai_assistant_name?.trim() || 'دليل',
@@ -461,6 +854,7 @@ export function registerRoutes(app: Express) {
             DEFAULT_AI_SUGGESTED_QUESTIONS
           ),
         },
+        mascot: mascotBundle,
         categories: categoriesWithCount,
         banners: activeBanners,
         socialLinks: socials,
@@ -517,6 +911,14 @@ export function registerRoutes(app: Express) {
       const now = new Date();
       const settingsMap = await getSettingsMap();
       const whatsNewCfg = safeJsonParse(settingsMap.whats_new_config, DEFAULT_WHATS_NEW_CONFIG);
+      const mergedSections = mergeHomeSectionsWithDefaults(
+        safeJsonParse(settingsMap.home_sections, DEFAULT_HOME_SECTIONS)
+      );
+      const getSectionLimit = (sectionKey: string, fallbackLimit: number) => {
+        const found = mergedSections.find((s) => s.key === sectionKey);
+        const val = Number(found?.limit);
+        return !Number.isNaN(val) && val > 0 ? Math.min(val, 24) : fallbackLimit;
+      };
 
       const activeWhere = activeAdCondition(now);
 
@@ -552,17 +954,28 @@ export function registerRoutes(app: Express) {
         Array.isArray(whatsNewCfg.types) && whatsNewCfg.types.length > 0
           ? whatsNewCfg.types
           : ['job', 'product', 'store', 'real_estate', 'service', 'general'];
-      const whatsNewLimit = Math.min(Math.max(Number(whatsNewCfg.limit) || 6, 1), 24);
+      const whatsNewLimit = Math.min(
+        Math.max(Number(whatsNewCfg.limit) || getSectionLimit('whats_new', 6), 1),
+        24
+      );
+      const featuredLimit = getSectionLimit('featured', 6);
+      const jobsLimit = getSectionLimit('jobs', 4);
+      const realEstateVehiclesLimit = getSectionLimit('real_estate_vehicles', 6);
+      const storesLimit = getSectionLimit('stores', 4);
+      const productsServicesLimit = getSectionLimit('products_services', 6);
+      const offersLimit = getSectionLimit('offers', 6);
 
       const [
         featuredAds,
         latestAds,
         jobsAds,
+        realEstateVehiclesAds,
         storesAds,
         productsServicesAds,
         activeOffers,
         statsRows,
         categoriesCountRow,
+        aboutPageRows,
       ] = await Promise.all([
         db
           .select(baseSelect)
@@ -570,7 +983,7 @@ export function registerRoutes(app: Express) {
           .innerJoin(categories, eq(advertisements.categoryId, categories.id))
           .where(and(activeWhere, eq(advertisements.isFeatured, true)))
           .orderBy(asc(advertisements.sortOrder), desc(advertisements.createdAt))
-          .limit(6),
+          .limit(featuredLimit),
         db
           .select(baseSelect)
           .from(advertisements)
@@ -590,41 +1003,37 @@ export function registerRoutes(app: Express) {
           .innerJoin(categories, eq(advertisements.categoryId, categories.id))
           .where(and(activeWhere, eq(advertisements.advertisementType, 'job')))
           .orderBy(desc(advertisements.isFeatured), desc(advertisements.createdAt))
-          .limit(4),
+          .limit(jobsLimit),
+        db
+          .select(baseSelect)
+          .from(advertisements)
+          .innerJoin(categories, eq(advertisements.categoryId, categories.id))
+          .where(
+            and(
+              activeWhere,
+              or(
+                eq(advertisements.advertisementType, 'real_estate'),
+                inArray(categories.slug, ['العقارات', 'السيارات-والمركبات'])
+              )
+            )
+          )
+          .orderBy(desc(advertisements.isFeatured), desc(advertisements.createdAt))
+          .limit(realEstateVehiclesLimit),
         db
           .select(baseSelect)
           .from(advertisements)
           .innerJoin(categories, eq(advertisements.categoryId, categories.id))
           .where(and(activeWhere, eq(advertisements.advertisementType, 'store')))
           .orderBy(desc(advertisements.isFeatured), desc(advertisements.createdAt))
-          .limit(4),
+          .limit(storesLimit),
         db
           .select(baseSelect)
           .from(advertisements)
           .innerJoin(categories, eq(advertisements.categoryId, categories.id))
           .where(and(activeWhere, inArray(advertisements.advertisementType, ['product', 'service'])))
           .orderBy(desc(advertisements.isFeatured), desc(advertisements.createdAt))
-          .limit(6),
-        db
-          .select({
-            id: offers.id,
-            title: offers.title,
-            description: offers.description,
-            imageUrl: offers.imageUrl,
-            oldPrice: offers.oldPrice,
-            newPrice: offers.newPrice,
-            currency: offers.currency,
-            startAt: offers.startAt,
-            expiresAt: offers.expiresAt,
-            advertisementId: offers.advertisementId,
-            adSlug: advertisements.slug,
-            adTitle: advertisements.title,
-          })
-          .from(offers)
-          .leftJoin(advertisements, eq(offers.advertisementId, advertisements.id))
-          .where(activeWindowCondition(offers.startAt, offers.expiresAt, offers.isActive, now))
-          .orderBy(desc(offers.id))
-          .limit(6),
+          .limit(productsServicesLimit),
+        getPublicOffersList(now).then((list) => list.slice(0, offersLimit)),
         db
           .select({
             activeCount: count(),
@@ -636,6 +1045,16 @@ export function registerRoutes(app: Express) {
           .select({ count: count() })
           .from(categories)
           .where(eq(categories.isActive, true)),
+        db
+          .select({
+            title: pages.title,
+            content: pages.content,
+            featuredImage: pages.featuredImage,
+            extraData: pages.extraData,
+          })
+          .from(pages)
+          .where(and(eq(pages.slug, 'about'), eq(pages.isPublished, true)))
+          .limit(1),
       ]);
 
       const [storesCountRow] = await db
@@ -648,9 +1067,11 @@ export function registerRoutes(app: Express) {
         featuredAds,
         latestAds,
         jobsAds,
+        realEstateVehiclesAds,
         storesAds,
         productsServicesAds,
         offers: activeOffers,
+        aboutPage: aboutPageRows[0] ?? null,
         stats: {
           activeAds: Number(statsRows[0]?.activeCount ?? 0),
           totalViews: Number(statsRows[0]?.totalViews ?? 0),
@@ -740,6 +1161,8 @@ export function registerRoutes(app: Express) {
       ];
       if (sort === 'newest') {
         orderByClauses = [desc(advertisements.createdAt)];
+      } else if (sort === 'oldest') {
+        orderByClauses = [asc(advertisements.createdAt)];
       } else if (sort === 'price_asc') {
         orderByClauses = [sql`${advertisements.price} ASC NULLS LAST`, desc(advertisements.createdAt)];
       } else if (sort === 'price_desc') {
@@ -943,31 +1366,39 @@ export function registerRoutes(app: Express) {
   app.get('/api/public/offers', async (_req: Request, res: Response) => {
     try {
       await ensureInitialData();
+      await syncExpiredAdvertisements();
       const now = new Date();
-      const items = await db
-        .select({
-          id: offers.id,
-          title: offers.title,
-          description: offers.description,
-          imageUrl: offers.imageUrl,
-          oldPrice: offers.oldPrice,
-          newPrice: offers.newPrice,
-          currency: offers.currency,
-          startAt: offers.startAt,
-          expiresAt: offers.expiresAt,
-          advertisementId: offers.advertisementId,
-          adSlug: advertisements.slug,
-          adTitle: advertisements.title,
-        })
-        .from(offers)
-        .leftJoin(advertisements, eq(offers.advertisementId, advertisements.id))
-        .where(activeWindowCondition(offers.startAt, offers.expiresAt, offers.isActive, now))
-        .orderBy(desc(offers.id));
+      const items = await getPublicOffersList(now);
 
       res.json({ serverNow: now.toISOString(), items });
     } catch (error) {
       console.error('Public offers error:', error);
       res.status(500).json({ error: 'تعذر تحميل العروض' });
+    }
+  });
+
+  app.get('/api/public/notifications', async (_req: Request, res: Response) => {
+    try {
+      await ensureInitialData();
+      const items = await db
+        .select()
+        .from(notifications)
+        .where(
+          and(
+            eq(notifications.isActive, true),
+            inArray(notifications.recipientType, ['customer', 'all'])
+          )
+        )
+        .orderBy(desc(notifications.createdAt), desc(notifications.id))
+        .limit(30);
+
+      res.json({
+        serverNow: new Date().toISOString(),
+        items,
+      });
+    } catch (error) {
+      console.error('Public notifications error:', error);
+      res.status(500).json({ error: 'تعذر تحميل الإشعارات' });
     }
   });
 
@@ -991,6 +1422,59 @@ export function registerRoutes(app: Express) {
     }
   });
 
+  app.post(
+    '/api/public/ad-requests/upload-image',
+    upload.single('image'),
+    async (req: Request, res: Response) => {
+      try {
+        const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+        if (!checkPublicUploadRateLimit(clientIp)) {
+          return res.status(429).json({
+            error: 'تم تجاوز الحد المسموح لرفع الصور، يرجى المحاولة لاحقاً.',
+          });
+        }
+        if (!req.file || !req.file.buffer) {
+          return res.status(400).json({ error: 'يرجى اختيار ملف صورة للرفع' });
+        }
+        if (req.file.buffer.length > 5 * 1024 * 1024) {
+          return res.status(400).json({ error: 'حجم الصورة يجب أن لا يتجاوز 5 ميجابايت' });
+        }
+
+        const metadata = await sharp(req.file.buffer).metadata().catch(() => null);
+        if (
+          !metadata ||
+          !metadata.format ||
+          !['jpeg', 'png', 'webp'].includes(metadata.format)
+        ) {
+          return res.status(400).json({
+            error: 'نوع الصورة غير مدعوم. يُسمح فقط بـ JPG وPNG وWebP.',
+          });
+        }
+
+        const optimizedBuffer = await sharp(req.file.buffer)
+          .rotate()
+          .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 82 })
+          .toBuffer();
+
+        const [stored] = await db
+          .insert(mediaFiles)
+          .values({
+            filename: `req-${Date.now()}.webp`,
+            mimeType: 'image/webp',
+            dataBase64: optimizedBuffer.toString('base64'),
+            sizeBytes: optimizedBuffer.length,
+          })
+          .returning({ id: mediaFiles.id });
+
+        res.status(201).json({ url: `/api/media/${stored.id}.webp` });
+      } catch (error) {
+        console.error('Public ad request upload error:', error);
+        res.status(500).json({ error: 'تعذر رفع الصورة حالياً' });
+      }
+    }
+  );
+
   app.post('/api/public/ad-requests', async (req: Request, res: Response) => {
     try {
       const parsed = adRequestInputSchema.safeParse(req.body);
@@ -1005,12 +1489,35 @@ export function registerRoutes(app: Express) {
         .values({
           customerName: parsed.data.customerName,
           phone: parsed.data.phone,
+          whatsapp: parsed.data.whatsapp || null,
+          email: parsed.data.email || null,
+          city: parsed.data.city || null,
           advertisementType: parsed.data.advertisementType,
+          categoryName: parsed.data.categoryName || null,
+          packageName: parsed.data.packageName || null,
+          durationDays:
+            parsed.data.durationDays !== '' && parsed.data.durationDays != null
+              ? Number(parsed.data.durationDays)
+              : null,
+          isFeatured: Boolean(parsed.data.isFeatured),
+          imageUrl: parsed.data.imageUrl || null,
           requestDescription: parsed.data.requestDescription,
           preferredContact: parsed.data.preferredContact,
           status: 'new',
         })
         .returning({ id: advertisementRequests.id, createdAt: advertisementRequests.createdAt });
+
+      const settingsMap = await getSettingsMap();
+      await createPlatformNotification({
+        recipientType: 'admin',
+        notificationType: 'request_new',
+        title: `طلب نشر إعلان جديد (#${created.id})`,
+        body: `${parsed.data.customerName} طلب نشر إعلان (${parsed.data.advertisementType}${
+          parsed.data.packageName ? ` - ${parsed.data.packageName}` : ''
+        }): ${parsed.data.requestDescription.slice(0, 120)}`,
+        linkUrl: '/admin',
+        playSound: settingsMap.notifications_admin_sound !== 'false',
+      });
 
       res.status(201).json({
         message: 'تم استلام طلب نشر إعلانك بنجاح. سيقوم فريق منصة دليل بمراجعته والتواصل معك قريباً.',
@@ -1019,6 +1526,78 @@ export function registerRoutes(app: Express) {
     } catch (error) {
       console.error('Create ad request error:', error);
       res.status(500).json({ error: 'تعذر إرسال الطلب حالياً، يرجى المحاولة مرة أخرى' });
+    }
+  });
+
+  app.get('/api/public/ad-requests/track', async (req: Request, res: Response) => {
+    try {
+      const requestId = Number(req.query.requestId);
+      const rawPhone = typeof req.query.phone === 'string' ? req.query.phone : '';
+      const inputDigits = normalizePhoneDigits(rawPhone);
+
+      if (Number.isNaN(requestId) || requestId <= 0 || inputDigits.length < 6) {
+        return res.status(400).json({
+          error: 'يرجى إدخال رقم الطلب المرجعي ورقم الهاتف المرتبط بالطلب',
+        });
+      }
+
+      const [row] = await db
+        .select()
+        .from(advertisementRequests)
+        .where(eq(advertisementRequests.id, requestId))
+        .limit(1);
+
+      if (!row) {
+        return res.status(404).json({ error: 'لم يتم العثور على طلب بهذه البيانات' });
+      }
+
+      const storedPhoneDigits = normalizePhoneDigits(row.phone);
+      const storedWaDigits = normalizePhoneDigits(row.whatsapp);
+      const tailLen = Math.min(8, inputDigits.length);
+      const inputTail = inputDigits.slice(-tailLen);
+
+      const matchesPhone =
+        storedPhoneDigits.length >= 6 &&
+        (storedPhoneDigits === inputDigits || storedPhoneDigits.endsWith(inputTail));
+      const matchesWa =
+        storedWaDigits.length >= 6 &&
+        (storedWaDigits === inputDigits || storedWaDigits.endsWith(inputTail));
+
+      if (!matchesPhone && !matchesWa) {
+        return res.status(404).json({ error: 'لم يتم العثور على طلب بهذه البيانات' });
+      }
+
+      let convertedAdSlug: string | null = null;
+      if (row.convertedAdId) {
+        const [adRow] = await db
+          .select({ slug: advertisements.slug, status: advertisements.status })
+          .from(advertisements)
+          .where(eq(advertisements.id, row.convertedAdId))
+          .limit(1);
+        if (adRow && adRow.status === 'active') {
+          convertedAdSlug = adRow.slug;
+        }
+      }
+
+      res.json({
+        request: {
+          id: row.id,
+          customerName: row.customerName,
+          advertisementType: row.advertisementType,
+          categoryName: row.categoryName,
+          packageName: row.packageName,
+          durationDays: row.durationDays,
+          isFeatured: row.isFeatured,
+          status: row.status,
+          adminNotes: row.adminNotes,
+          convertedAdSlug,
+          createdAt: row.createdAt,
+          updatedAt: row.updatedAt,
+        },
+      });
+    } catch (error) {
+      console.error('Track ad request error:', error);
+      res.status(500).json({ error: 'تعذر الاستعلام عن حالة الطلب حالياً' });
     }
   });
 
@@ -1037,6 +1616,16 @@ export function registerRoutes(app: Express) {
         phone: parsed.data.phone || null,
         subject: parsed.data.subject,
         message: parsed.data.message,
+      });
+
+      const settingsMap = await getSettingsMap();
+      await createPlatformNotification({
+        recipientType: 'admin',
+        notificationType: 'message_new',
+        title: `رسالة تواصل جديدة: ${parsed.data.subject}`,
+        body: `من ${parsed.data.name}: ${parsed.data.message.slice(0, 140)}`,
+        linkUrl: '/admin',
+        playSound: settingsMap.notifications_admin_sound !== 'false',
       });
 
       res.status(201).json({
@@ -1390,7 +1979,7 @@ export function registerRoutes(app: Express) {
   });
 
   // ==========================================
-  // ADMIN UPLOAD (IMAGES & VIDEO)
+  // ADMIN UPLOAD (IMAGES, ANIMATED GIFS & STREAMED VIDEOS)
   // ==========================================
   app.post(
     '/api/admin/upload',
@@ -1414,10 +2003,37 @@ export function registerRoutes(app: Express) {
           });
         }
 
+        const preserveAnimated =
+          metadata.format === 'gif' ||
+          (req.query.preserveAnimated === '1' && metadata.format === 'webp' && (metadata.pages ?? 1) > 1);
+
+        if (preserveAnimated) {
+          const ext = metadata.format === 'gif' ? 'gif' : 'webp';
+          const mimeType = ext === 'gif' ? 'image/gif' : 'image/webp';
+          const filename = `${crypto.randomUUID()}.${ext}`;
+          const targetPath = path.resolve(MEDIA_STORAGE_DIR, filename);
+          await fs.promises.mkdir(MEDIA_STORAGE_DIR, { recursive: true });
+          await fs.promises.writeFile(targetPath, req.file.buffer);
+          const url = `/api/media/stream/${filename}`;
+
+          await logAudit(req.adminUser!.email, 'upload_animated_media', 'media', filename, {
+            mimeType,
+            sizeBytes: req.file.buffer.length,
+          });
+
+          return res.status(201).json({
+            url,
+            filename,
+            mimeType,
+            animated: true,
+            sizeBytes: req.file.buffer.length,
+          });
+        }
+
         const optimizedBuffer = await sharp(req.file.buffer)
           .rotate()
-          .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
-          .webp({ quality: 82 })
+          .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
+          .webp({ quality: 84 })
           .toBuffer();
 
         const safeName = `${Date.now()}.webp`;
@@ -1436,7 +2052,7 @@ export function registerRoutes(app: Express) {
           sizeBytes: optimizedBuffer.length,
         });
 
-        res.status(201).json({ url, id: stored.id, sizeBytes: optimizedBuffer.length });
+        res.status(201).json({ url, id: stored.id, mimeType: 'image/webp', sizeBytes: optimizedBuffer.length });
       } catch (error) {
         console.error('Upload error:', error);
         res.status(500).json({ error: 'فشل رفع الصورة ومعالجتها' });
@@ -1448,40 +2064,57 @@ export function registerRoutes(app: Express) {
     '/api/admin/upload-video',
     requireAuth,
     requireAdmin,
-    uploadVideo.single('video'),
+    (req: AuthRequest, res: Response, next) => {
+      uploadVideo.single('video')(req, res, (err: any) => {
+        if (err) {
+          if (err.code === 'LIMIT_FILE_SIZE') {
+            return res.status(400).json({ error: 'حجم الفيديو يتجاوز الحد المسموح (45 ميجابايت)' });
+          }
+          return res.status(400).json({ error: err.message || 'تعذر استقبال ملف الفيديو' });
+        }
+        next();
+      });
+    },
     async (req: AuthRequest, res: Response) => {
       try {
-        if (!req.file || !req.file.buffer) {
+        if (!req.file || !req.file.path || !req.file.filename) {
           return res.status(400).json({ error: 'يرجى اختيار ملف فيديو للرفع' });
         }
 
         const rawMime = (req.file.mimetype || '').toLowerCase();
         const ext = ALLOWED_VIDEO_MIMES[rawMime];
         if (!ext) {
+          await fs.promises.unlink(req.file.path).catch(() => {});
           return res.status(400).json({
-            error: 'صيغة الفيديو غير مدعومة. يُسمح فقط بملفات MP4 وWebM وMOV وOGG.',
+            error: 'صيغة الفيديو غير مدعومة. يُسمح فقط بملفات MP4 وWebM.',
           });
         }
 
-        const safeName = `${Date.now()}.${ext}`;
-        const [stored] = await db
-          .insert(mediaFiles)
-          .values({
-            filename: safeName,
-            mimeType: rawMime,
-            dataBase64: req.file.buffer.toString('base64'),
-            sizeBytes: req.file.buffer.length,
-          })
-          .returning({ id: mediaFiles.id });
+        const validMagic = await hasValidVideoSignature(req.file.path, ext);
+        if (!validMagic) {
+          await fs.promises.unlink(req.file.path).catch(() => {});
+          return res.status(400).json({
+            error: 'محتوى ملف الفيديو غير صالح أو تالف. يرجى رفع ملف MP4 أو WebM حقيقي.',
+          });
+        }
 
-        const url = `/api/media/${stored.id}.${ext}`;
-        await logAudit(req.adminUser!.email, 'upload_video', 'media', stored.id, {
+        const url = `/api/media/stream/${req.file.filename}`;
+        await logAudit(req.adminUser!.email, 'upload_video', 'media', req.file.filename, {
           mimeType: rawMime,
-          sizeBytes: req.file.buffer.length,
+          sizeBytes: req.file.size,
+          storage: 'filesystem',
         });
 
-        res.status(201).json({ url, id: stored.id, mimeType: rawMime, sizeBytes: req.file.buffer.length });
+        res.status(201).json({
+          url,
+          filename: req.file.filename,
+          mimeType: rawMime,
+          sizeBytes: req.file.size,
+        });
       } catch (error) {
+        if (req.file?.path) {
+          await fs.promises.unlink(req.file.path).catch(() => {});
+        }
         console.error('Video upload error:', error);
         res.status(500).json({ error: 'فشل رفع الفيديو' });
       }
@@ -1504,6 +2137,7 @@ export function registerRoutes(app: Express) {
         featuredCountRow,
         totalViewsRow,
         catsCountRow,
+        activeBannersRow,
         requestStatusCounts,
         unreadMsgRow,
         categoryDist,
@@ -1512,6 +2146,11 @@ export function registerRoutes(app: Express) {
         monthlyViewsRaw,
         recentRequests,
         recentLogs,
+        customerStatusRows,
+        pendingPaymentsRow,
+        approvedPaymentsRow,
+        pendingEditRequestsRow,
+        activeCreditsRow,
       ] = await Promise.all([
         db
           .select({ status: advertisements.status, count: count() })
@@ -1525,6 +2164,7 @@ export function registerRoutes(app: Express) {
           .select({ total: sql<number>`COALESCE(SUM(${advertisements.viewCount}), 0)` })
           .from(advertisements),
         db.select({ count: count() }).from(categories),
+        db.select({ count: count() }).from(banners).where(eq(banners.isActive, true)),
         db
           .select({ status: advertisementRequests.status, count: count() })
           .from(advertisementRequests)
@@ -1579,6 +2219,31 @@ export function registerRoutes(app: Express) {
           .from(auditLogs)
           .orderBy(desc(auditLogs.createdAt))
           .limit(8),
+        db
+          .select({ status: customers.status, count: count() })
+          .from(customers)
+          .groupBy(customers.status),
+        db
+          .select({ count: count() })
+          .from(paymentTransactions)
+          .where(inArray(paymentTransactions.status, ['pending', 'under_review'])),
+        db
+          .select({
+            total: sql<number>`COALESCE(SUM(${paymentTransactions.amount}), 0)`,
+            count: count(),
+          })
+          .from(paymentTransactions)
+          .where(eq(paymentTransactions.status, 'approved')),
+        db
+          .select({ count: count() })
+          .from(advertisementEditRequests)
+          .where(inArray(advertisementEditRequests.status, ['pending', 'clarification_needed'])),
+        db
+          .select({
+            remaining: sql<number>`COALESCE(SUM(GREATEST(${advertisementCredits.totalCredits} - ${advertisementCredits.usedCredits} - ${advertisementCredits.reservedCredits}, 0)), 0)`,
+          })
+          .from(advertisementCredits)
+          .where(eq(advertisementCredits.status, 'active')),
       ]);
 
       const statusMap: Record<string, number> = {
@@ -1587,6 +2252,10 @@ export function registerRoutes(app: Express) {
         draft: 0,
         paused: 0,
         archived: 0,
+        pending_review: 0,
+        rejected: 0,
+        revision_requested: 0,
+        suspended: 0,
       };
       let totalAds = 0;
       for (const row of adStatusCounts) {
@@ -1601,6 +2270,16 @@ export function registerRoutes(app: Express) {
         if (row.status === 'new') newRequests = Number(row.count);
       }
 
+      let totalCustomers = 0;
+      let activeCustomers = 0;
+      let suspendedCustomers = 0;
+      for (const row of customerStatusRows) {
+        const c = Number(row.count);
+        totalCustomers += c;
+        if (row.status === 'active') activeCustomers = c;
+        if (row.status === 'suspended' || row.status === 'banned') suspendedCustomers += c;
+      }
+
       res.json({
         serverNow: now.toISOString(),
         kpis: {
@@ -1610,12 +2289,26 @@ export function registerRoutes(app: Express) {
           draftAds: statusMap.draft,
           pausedAds: statusMap.paused,
           archivedAds: statusMap.archived,
+          pendingCustomerAds: statusMap.pending_review + statusMap.revision_requested,
+          pendingReviewAds: statusMap.pending_review,
+          revisionRequestedAds: statusMap.revision_requested,
+          rejectedAds: statusMap.rejected,
+          suspendedAds: statusMap.suspended,
           featuredAds: Number(featuredCountRow[0]?.count ?? 0),
           totalCategories: Number(catsCountRow[0]?.count ?? 0),
+          activeBanners: Number(activeBannersRow[0]?.count ?? 0),
           totalRequests,
           newRequests,
           unreadMessages: Number(unreadMsgRow[0]?.count ?? 0),
           totalViews: Number(totalViewsRow[0]?.total ?? 0),
+          totalCustomers,
+          activeCustomers,
+          suspendedCustomers,
+          pendingPayments: Number(pendingPaymentsRow[0]?.count ?? 0),
+          approvedPaymentsTotal: Number(approvedPaymentsRow[0]?.total ?? 0),
+          approvedPaymentsCount: Number(approvedPaymentsRow[0]?.count ?? 0),
+          pendingEditRequests: Number(pendingEditRequestsRow[0]?.count ?? 0),
+          activeCustomerCredits: Number(activeCreditsRow[0]?.remaining ?? 0),
         },
         charts: {
           statusBreakdown: statusMap,
@@ -1645,6 +2338,8 @@ export function registerRoutes(app: Express) {
       const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
       const status = typeof req.query.status === 'string' ? req.query.status.trim() : '';
       const type = typeof req.query.type === 'string' ? req.query.type.trim() : '';
+      const categoryIdParam =
+        typeof req.query.categoryId === 'string' ? Number(req.query.categoryId) : NaN;
       const dateFrom = typeof req.query.dateFrom === 'string' ? req.query.dateFrom : '';
       const dateTo = typeof req.query.dateTo === 'string' ? req.query.dateTo : '';
 
@@ -1664,6 +2359,9 @@ export function registerRoutes(app: Express) {
       }
       if (type) {
         conditions.push(eq(advertisements.advertisementType, type));
+      }
+      if (!Number.isNaN(categoryIdParam) && categoryIdParam > 0) {
+        conditions.push(eq(advertisements.categoryId, categoryIdParam));
       }
       if (dateFrom) {
         const d = new Date(dateFrom);
@@ -1703,6 +2401,10 @@ export function registerRoutes(app: Express) {
           expiresAt: advertisements.expiresAt,
           viewCount: advertisements.viewCount,
           sortOrder: advertisements.sortOrder,
+          customerId: advertisements.customerId,
+          customerEditCount: advertisements.customerEditCount,
+          adminFinalEditUsed: advertisements.adminFinalEditUsed,
+          editingLocked: advertisements.editingLocked,
           createdAt: advertisements.createdAt,
           updatedAt: advertisements.updatedAt,
         })
@@ -1807,6 +2509,20 @@ export function registerRoutes(app: Express) {
         type: created.advertisementType,
       });
 
+      if (created.status === 'active') {
+        const settingsMap = await getSettingsMap();
+        if (settingsMap.notifications_auto_on_ad !== 'false') {
+          await createPlatformNotification({
+            recipientType: 'customer',
+            notificationType: 'ad_new',
+            title: `إعلان جديد: ${created.title}`,
+            body: created.description.slice(0, 140),
+            linkUrl: `/ad/${created.slug}`,
+            playSound: settingsMap.notifications_customer_sound !== 'false',
+          });
+        }
+      }
+
       res.status(201).json({ ad: created, message: 'تم إنشاء الإعلان بنجاح' });
     } catch (error) {
       console.error('Admin create ad error:', error);
@@ -1903,6 +2619,13 @@ export function registerRoutes(app: Express) {
     try {
       const id = Number(req.params.id);
       const { status, isFeatured, sortOrder } = req.body ?? {};
+      const existingRows = await db
+        .select({ status: advertisements.status })
+        .from(advertisements)
+        .where(eq(advertisements.id, id))
+        .limit(1);
+      if (existingRows.length === 0) return res.status(404).json({ error: 'الإعلان غير موجود' });
+
       const updates: Record<string, any> = { updatedAt: new Date() };
 
       if (status !== undefined) {
@@ -1923,6 +2646,21 @@ export function registerRoutes(app: Express) {
       if (!updated) return res.status(404).json({ error: 'الإعلان غير موجود' });
 
       await logAudit(req.adminUser!.email, 'update_ad_status', 'advertisement', id, updates);
+
+      if (existingRows[0].status !== 'active' && updated.status === 'active') {
+        const settingsMap = await getSettingsMap();
+        if (settingsMap.notifications_auto_on_ad !== 'false') {
+          await createPlatformNotification({
+            recipientType: 'customer',
+            notificationType: 'ad_new',
+            title: `تم نشر إعلان جديد: ${updated.title}`,
+            body: updated.description.slice(0, 140),
+            linkUrl: `/ad/${updated.slug}`,
+            playSound: settingsMap.notifications_customer_sound !== 'false',
+          });
+        }
+      }
+
       res.json({ ad: updated, message: 'تم تحديث حالة الإعلان' });
     } catch (error) {
       console.error('Update ad status error:', error);
@@ -1994,11 +2732,23 @@ export function registerRoutes(app: Express) {
   // ==========================================
   app.get('/api/admin/categories', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
     try {
-      const rows = await db
-        .select()
-        .from(categories)
-        .orderBy(asc(categories.sortOrder), asc(categories.id));
-      res.json({ items: rows });
+      const [rows, counts] = await Promise.all([
+        db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.id)),
+        db
+          .select({ categoryId: advertisements.categoryId, total: count() })
+          .from(advertisements)
+          .groupBy(advertisements.categoryId),
+      ]);
+      const countMap = new Map<number, number>();
+      for (const c of counts) {
+        countMap.set(c.categoryId, Number(c.total));
+      }
+      res.json({
+        items: rows.map((cat) => ({
+          ...cat,
+          adsCount: countMap.get(cat.id) ?? 0,
+        })),
+      });
     } catch (error) {
       console.error('Admin categories error:', error);
       res.status(500).json({ error: 'تعذر جلب التصنيفات' });
@@ -2120,13 +2870,22 @@ export function registerRoutes(app: Express) {
       const [created] = await db
         .insert(banners)
         .values({
-          title: d.title,
+          title: d.title || '',
           description: d.description || null,
           mediaType: d.mediaType || 'image',
           imageUrl: d.imageUrl,
           targetUrl: d.targetUrl || null,
           placement: d.placement,
           deviceTarget: d.deviceTarget,
+          bannerSize: d.bannerSize || 'default',
+          customWidth: d.customWidth || null,
+          customHeight:
+            d.customHeight !== '' && d.customHeight != null ? Number(d.customHeight) : null,
+          customHeightMobile:
+            d.customHeightMobile !== '' && d.customHeightMobile != null
+              ? Number(d.customHeightMobile)
+              : null,
+          allowSound: d.allowSound ?? true,
           startAt: d.startAt ? new Date(d.startAt) : null,
           expiresAt: d.expiresAt ? new Date(d.expiresAt) : null,
           isActive: d.isActive,
@@ -2137,6 +2896,8 @@ export function registerRoutes(app: Express) {
       await logAudit(req.adminUser!.email, 'create_banner', 'banner', created.id, {
         title: created.title,
         mediaType: created.mediaType,
+        placement: created.placement,
+        bannerSize: created.bannerSize,
       });
       res.status(201).json({ banner: created, message: 'تم إضافة البنر بنجاح' });
     } catch (error) {
@@ -2156,13 +2917,22 @@ export function registerRoutes(app: Express) {
       const [updated] = await db
         .update(banners)
         .set({
-          title: d.title,
+          title: d.title || '',
           description: d.description || null,
           mediaType: d.mediaType || 'image',
           imageUrl: d.imageUrl,
           targetUrl: d.targetUrl || null,
           placement: d.placement,
           deviceTarget: d.deviceTarget,
+          bannerSize: d.bannerSize || 'default',
+          customWidth: d.customWidth || null,
+          customHeight:
+            d.customHeight !== '' && d.customHeight != null ? Number(d.customHeight) : null,
+          customHeightMobile:
+            d.customHeightMobile !== '' && d.customHeightMobile != null
+              ? Number(d.customHeightMobile)
+              : null,
+          allowSound: d.allowSound ?? true,
           startAt: d.startAt ? new Date(d.startAt) : null,
           expiresAt: d.expiresAt ? new Date(d.expiresAt) : null,
           isActive: d.isActive,
@@ -2175,6 +2945,8 @@ export function registerRoutes(app: Express) {
       await logAudit(req.adminUser!.email, 'update_banner', 'banner', id, {
         title: updated.title,
         mediaType: updated.mediaType,
+        placement: updated.placement,
+        bannerSize: updated.bannerSize,
       });
       res.json({ banner: updated, message: 'تم تحديث البنر بنجاح' });
     } catch (error) {
@@ -2213,8 +2985,11 @@ export function registerRoutes(app: Express) {
           startAt: offers.startAt,
           expiresAt: offers.expiresAt,
           isActive: offers.isActive,
+          providerName: offers.providerName,
           advertisementId: offers.advertisementId,
           adTitle: advertisements.title,
+          advertiserName: advertisements.advertiserName,
+          city: advertisements.city,
           createdAt: offers.createdAt,
         })
         .from(offers)
@@ -2241,17 +3016,35 @@ export function registerRoutes(app: Express) {
           description: d.description || null,
           imageUrl: d.imageUrl || null,
           oldPrice: d.oldPrice !== '' && d.oldPrice != null ? String(d.oldPrice) : null,
-          newPrice: String(d.newPrice),
+          newPrice: d.newPrice !== '' && d.newPrice != null ? String(d.newPrice) : '0',
           currency: d.currency || 'ر.ي',
           startAt: d.startAt ? new Date(d.startAt) : null,
           expiresAt: d.expiresAt ? new Date(d.expiresAt) : null,
           isActive: d.isActive,
+          providerName: d.providerName || null,
           advertisementId:
             d.advertisementId !== '' && d.advertisementId != null ? Number(d.advertisementId) : null,
         })
         .returning();
 
       await logAudit(req.adminUser!.email, 'create_offer', 'offer', created.id, { title: created.title });
+
+      if (created.isActive) {
+        const settingsMap = await getSettingsMap();
+        if (settingsMap.notifications_auto_on_offer !== 'false') {
+          await createPlatformNotification({
+            recipientType: 'customer',
+            notificationType: 'offer_new',
+            title: `عرض وتخفيض جديد: ${created.title}`,
+            body:
+              (created.description && created.description.slice(0, 140)) ||
+              `سعر العرض الآن ${created.newPrice} ${created.currency}`,
+            linkUrl: '/offers',
+            playSound: settingsMap.notifications_customer_sound !== 'false',
+          });
+        }
+      }
+
       res.status(201).json({ offer: created, message: 'تم إضافة العرض بنجاح' });
     } catch (error) {
       console.error('Create offer error:', error);
@@ -2266,6 +3059,13 @@ export function registerRoutes(app: Express) {
       if (!parsed.success) {
         return res.status(400).json({ error: parsed.error.issues[0]?.message || 'بيانات غير صالحة' });
       }
+      const [existingOffer] = await db
+        .select({ isActive: offers.isActive })
+        .from(offers)
+        .where(eq(offers.id, id))
+        .limit(1);
+      if (!existingOffer) return res.status(404).json({ error: 'العرض غير موجود' });
+
       const d = parsed.data;
       const [updated] = await db
         .update(offers)
@@ -2274,11 +3074,12 @@ export function registerRoutes(app: Express) {
           description: d.description || null,
           imageUrl: d.imageUrl || null,
           oldPrice: d.oldPrice !== '' && d.oldPrice != null ? String(d.oldPrice) : null,
-          newPrice: String(d.newPrice),
+          newPrice: d.newPrice !== '' && d.newPrice != null ? String(d.newPrice) : '0',
           currency: d.currency || 'ر.ي',
           startAt: d.startAt ? new Date(d.startAt) : null,
           expiresAt: d.expiresAt ? new Date(d.expiresAt) : null,
           isActive: d.isActive,
+          providerName: d.providerName || null,
           advertisementId:
             d.advertisementId !== '' && d.advertisementId != null ? Number(d.advertisementId) : null,
         })
@@ -2287,6 +3088,23 @@ export function registerRoutes(app: Express) {
 
       if (!updated) return res.status(404).json({ error: 'العرض غير موجود' });
       await logAudit(req.adminUser!.email, 'update_offer', 'offer', id, { title: updated.title });
+
+      if (!existingOffer.isActive && updated.isActive) {
+        const settingsMap = await getSettingsMap();
+        if (settingsMap.notifications_auto_on_offer !== 'false') {
+          await createPlatformNotification({
+            recipientType: 'customer',
+            notificationType: 'offer_new',
+            title: `تم تفعيل عرض: ${updated.title}`,
+            body:
+              (updated.description && updated.description.slice(0, 140)) ||
+              `سعر العرض الآن ${updated.newPrice} ${updated.currency}`,
+            linkUrl: '/offers',
+            playSound: settingsMap.notifications_customer_sound !== 'false',
+          });
+        }
+      }
+
       res.json({ offer: updated, message: 'تم تحديث العرض بنجاح' });
     } catch (error) {
       console.error('Update offer error:', error);
@@ -2410,6 +3228,9 @@ export function registerRoutes(app: Express) {
         getSettingsMap(),
         db.select().from(socialLinks).orderBy(asc(socialLinks.sortOrder), asc(socialLinks.id)),
       ]);
+      settingsMap.home_sections = JSON.stringify(
+        mergeHomeSectionsWithDefaults(safeJsonParse(settingsMap.home_sections, DEFAULT_HOME_SECTIONS))
+      );
       res.json({ settings: settingsMap, socialLinks: socials });
     } catch (error) {
       console.error('Get admin settings error:', error);
@@ -2425,9 +3246,13 @@ export function registerRoutes(app: Express) {
       const URL_SETTING_KEYS = new Set([
         'main_logo',
         'mini_logo',
+        'admin_login_logo',
+        'app_splash_logo',
+        'app_icon_url',
         'favicon_url',
         'og_image',
         'hero_image',
+        'hero_video',
       ]);
 
       if (incomingSettings && typeof incomingSettings === 'object') {
@@ -2436,6 +3261,17 @@ export function registerRoutes(app: Express) {
             const valStr = typeof value === 'string' ? value : JSON.stringify(value);
             if (URL_SETTING_KEYS.has(key) && !isSafeUrl(valStr)) {
               return res.status(400).json({ error: `الرابط المدخل للحقل ${key} غير صالح` });
+            }
+            if (
+              key === 'hero_background_config' &&
+              valStr
+            ) {
+              const parsedHero = heroBackgroundConfigSchema.safeParse(safeJsonParse(valStr, null));
+              if (!parsedHero.success) {
+                return res.status(400).json({
+                  error: parsedHero.error.issues[0]?.message || 'إعدادات خلفية الواجهة الرئيسية غير صالحة',
+                });
+              }
             }
             if (
               key === 'default_currency' &&
@@ -2487,6 +3323,136 @@ export function registerRoutes(app: Express) {
       res.status(500).json({ error: 'تعذر حفظ الإعدادات' });
     }
   });
+
+  // ==========================================
+  // ADMIN HERO BACKGROUND MANAGEMENT
+  // ==========================================
+  app.get('/api/admin/hero-background', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+    try {
+      await ensureInitialData();
+      const settingsMap = await getSettingsMap();
+      const config = resolveHeroBackgroundConfig(settingsMap);
+      res.json({ config });
+    } catch (error) {
+      console.error('Get hero background error:', error);
+      res.status(500).json({ error: 'تعذر جلب إعدادات خلفية الواجهة الرئيسية' });
+    }
+  });
+
+  app.put('/api/admin/hero-background', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const parsed = heroBackgroundConfigSchema.safeParse(req.body?.config ?? req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: parsed.error.issues[0]?.message || 'بيانات خلفية الواجهة الرئيسية غير صالحة',
+        });
+      }
+
+      const nowIso = new Date().toISOString();
+      const savedConfig = {
+        ...parsed.data,
+        updatedAt: nowIso,
+      };
+
+      // Persist structured config and sync legacy hero fields gracefully
+      const legacyType = !savedConfig.enabled
+        ? 'none'
+        : savedConfig.desktop.mediaType === 'video'
+        ? 'video'
+        : savedConfig.desktop.mediaType === 'image' || savedConfig.desktop.mediaType === 'animated'
+        ? 'image'
+        : savedConfig.desktop.mediaType === 'default'
+        ? 'image'
+        : 'none';
+
+      const legacyImage =
+        savedConfig.desktop.mediaType === 'image' || savedConfig.desktop.mediaType === 'animated'
+          ? savedConfig.desktop.mediaUrl
+          : savedConfig.desktop.mediaType === 'default'
+          ? '/src/assets/images/hero_daleel_skyline_1796196264236.jpg'
+          : '';
+
+      const legacyVideo =
+        savedConfig.desktop.mediaType === 'video' ? savedConfig.desktop.mediaUrl : '';
+
+      const updates: Array<{ key: string; value: string }> = [
+        { key: 'hero_background_config', value: JSON.stringify(savedConfig) },
+        { key: 'hero_media_type', value: legacyType },
+        { key: 'hero_image', value: legacyImage },
+        { key: 'hero_video', value: legacyVideo },
+      ];
+
+      await db.transaction(async (tx) => {
+        for (const item of updates) {
+          await tx
+            .insert(settings)
+            .values({ settingKey: item.key, settingValue: item.value, updatedAt: new Date() })
+            .onConflictDoUpdate({
+              target: settings.settingKey,
+              set: { settingValue: item.value, updatedAt: new Date() },
+            });
+        }
+      });
+
+      await logAudit(req.adminUser!.email, 'update_hero_background', 'settings', 'hero_background_config', {
+        enabled: savedConfig.enabled,
+        desktopType: savedConfig.desktop.mediaType,
+        useSeparateMobile: savedConfig.useSeparateMobile,
+        mobileType: savedConfig.mobile.mediaType,
+      });
+
+      res.json({
+        config: savedConfig,
+        message: 'تم حفظ ونشر خلفية الواجهة الرئيسية بنجاح',
+      });
+    } catch (error) {
+      console.error('Save hero background error:', error);
+      res.status(500).json({ error: 'تعذر حفظ خلفية الواجهة الرئيسية' });
+    }
+  });
+
+  app.post(
+    '/api/admin/hero-background/restore-default',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res: Response) => {
+      try {
+        const nowIso = new Date().toISOString();
+        const restored = {
+          ...DEFAULT_HERO_BACKGROUND_CONFIG,
+          updatedAt: nowIso,
+        };
+
+        const updates: Array<{ key: string; value: string }> = [
+          { key: 'hero_background_config', value: JSON.stringify(restored) },
+          { key: 'hero_media_type', value: 'image' },
+          { key: 'hero_image', value: '/src/assets/images/hero_daleel_skyline_1796196264236.jpg' },
+          { key: 'hero_video', value: '' },
+        ];
+
+        await db.transaction(async (tx) => {
+          for (const item of updates) {
+            await tx
+              .insert(settings)
+              .values({ settingKey: item.key, settingValue: item.value, updatedAt: new Date() })
+              .onConflictDoUpdate({
+                target: settings.settingKey,
+                set: { settingValue: item.value, updatedAt: new Date() },
+              });
+          }
+        });
+
+        await logAudit(req.adminUser!.email, 'restore_hero_background_default', 'settings', 'hero_background_config');
+        res.json({
+          config: restored,
+          message: 'تمت استعادة الخلفية الافتراضية للواجهة الرئيسية بنجاح',
+        });
+      } catch (error) {
+        console.error('Restore default hero background error:', error);
+        res.status(500).json({ error: 'تعذر استعادة الخلفية الافتراضية' });
+      }
+    }
+  );
 
   // ==========================================
   // ADMIN CUSTOMER AD REQUESTS
@@ -2547,15 +3513,19 @@ export function registerRoutes(app: Express) {
 
         if (!reqRow) return res.status(404).json({ error: 'الطلب غير موجود' });
 
-        const [firstCat] = await db
+        const allCats = await db
           .select()
           .from(categories)
-          .orderBy(asc(categories.sortOrder))
-          .limit(1);
+          .orderBy(asc(categories.sortOrder));
 
-        if (!firstCat) {
+        if (allCats.length === 0) {
           return res.status(400).json({ error: 'يرجى إنشاء تصنيف واحد على الأقل قبل التحويل' });
         }
+
+        const matchedCategory = reqRow.categoryName
+          ? allCats.find((c) => c.name === reqRow.categoryName || c.slug === reqRow.categoryName)
+          : undefined;
+        const targetCategory = matchedCategory || allCats[0];
 
         const typeMap: Record<string, string> = {
           وظيفة: 'job',
@@ -2575,6 +3545,12 @@ export function registerRoutes(app: Express) {
           ? settingsMap.default_currency
           : 'ر.ي';
 
+        const now = new Date();
+        const expiresAt =
+          reqRow.durationDays && reqRow.durationDays > 0
+            ? new Date(now.getTime() + reqRow.durationDays * 86400_000)
+            : null;
+
         const createdAd = await db.transaction(async (tx) => {
           const [ad] = await tx
             .insert(advertisements)
@@ -2583,13 +3559,18 @@ export function registerRoutes(app: Express) {
               slug,
               description: reqRow.requestDescription,
               advertisementType: adType,
-              categoryId: firstCat.id,
+              categoryId: targetCategory.id,
+              mainImage: reqRow.imageUrl || null,
+              city: reqRow.city || null,
               currency: defaultCurrency,
               advertiserName: reqRow.customerName,
               contactPhone: reqRow.phone,
-              whatsapp: reqRow.phone.replace(/[^0-9]/g, ''),
+              whatsapp: (reqRow.whatsapp || reqRow.phone).replace(/[^0-9]/g, ''),
+              isFeatured: Boolean(reqRow.isFeatured),
               status: 'draft',
-              customFields: {},
+              startAt: now,
+              expiresAt,
+              customFields: reqRow.packageName ? { extraNotes: `الباقة: ${reqRow.packageName}` } : {},
             })
             .returning();
 
@@ -2996,4 +3977,104 @@ export function registerRoutes(app: Express) {
       res.status(500).json({ error: 'تعذر تشغيل اختبار المساعد دليل' });
     }
   });
+
+  // ==========================================
+  // ADMIN NOTIFICATIONS MANAGEMENT & BROADCAST
+  // ==========================================
+  app.get('/api/admin/notifications', requireAuth, requireAdmin, async (_req: AuthRequest, res: Response) => {
+    try {
+      const items = await db
+        .select()
+        .from(notifications)
+        .orderBy(desc(notifications.createdAt), desc(notifications.id))
+        .limit(60);
+      res.json({
+        serverNow: new Date().toISOString(),
+        items,
+      });
+    } catch (error) {
+      console.error('Admin notifications list error:', error);
+      res.status(500).json({ error: 'تعذر جلب سجل الإشعارات' });
+    }
+  });
+
+  app.post('/api/admin/notifications', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const parsed = notificationInputSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({
+          error: parsed.error.issues[0]?.message || 'بيانات الإشعار غير صالحة',
+        });
+      }
+      const d = parsed.data;
+      const [created] = await db
+        .insert(notifications)
+        .values({
+          recipientType: d.recipientType,
+          notificationType: d.notificationType,
+          title: d.title,
+          body: d.body,
+          linkUrl: d.linkUrl || null,
+          playSound: d.playSound,
+          isActive: d.isActive,
+        })
+        .returning();
+
+      await logAudit(req.adminUser!.email, 'create_notification', 'notification', created.id, {
+        recipientType: created.recipientType,
+        title: created.title,
+      });
+
+      res.status(201).json({ item: created, message: 'تم إرسال الإشعار بنجاح' });
+    } catch (error) {
+      console.error('Create notification error:', error);
+      res.status(500).json({ error: 'تعذر إرسال الإشعار' });
+    }
+  });
+
+  app.patch('/api/admin/notifications/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (Number.isNaN(id)) return res.status(400).json({ error: 'معرف الإشعار غير صالح' });
+      const updates: Record<string, any> = {};
+      if (typeof req.body?.isActive === 'boolean') updates.isActive = req.body.isActive;
+      if (typeof req.body?.playSound === 'boolean') updates.playSound = req.body.playSound;
+      if (Object.keys(updates).length === 0) {
+        return res.status(400).json({ error: 'لا توجد بيانات للتحديث' });
+      }
+      const [updated] = await db
+        .update(notifications)
+        .set(updates)
+        .where(eq(notifications.id, id))
+        .returning();
+      if (!updated) return res.status(404).json({ error: 'الإشعار غير موجود' });
+      res.json({ item: updated, message: 'تم تحديث حالة الإشعار' });
+    } catch (error) {
+      console.error('Update notification error:', error);
+      res.status(500).json({ error: 'تعذر تحديث الإشعار' });
+    }
+  });
+
+  app.delete('/api/admin/notifications/:id', requireAuth, requireAdmin, async (req: AuthRequest, res: Response) => {
+    try {
+      const id = Number(req.params.id);
+      if (Number.isNaN(id)) return res.status(400).json({ error: 'معرف الإشعار غير صالح' });
+      const [deleted] = await db
+        .delete(notifications)
+        .where(eq(notifications.id, id))
+        .returning({ id: notifications.id });
+      if (!deleted) return res.status(404).json({ error: 'الإشعار غير موجود' });
+      await logAudit(req.adminUser!.email, 'delete_notification', 'notification', id);
+      res.json({ message: 'تم حذف الإشعار' });
+    } catch (error) {
+      console.error('Delete notification error:', error);
+      res.status(500).json({ error: 'تعذر حذف الإشعار' });
+    }
+  });
+
+  // Register Customer Accounts, Paid Packages, Manual Payments & 2+1 Moderation Routes
+  registerCustomerRoutes(app);
+
+  // Register DALEEL Mascot & Event-Based Emotion Engine Routes
+  registerMascotRoutes(app);
 }

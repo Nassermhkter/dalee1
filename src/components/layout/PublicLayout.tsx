@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Menu,
   X,
@@ -8,28 +8,51 @@ import {
   Home,
   LayoutGrid,
   PlusCircle,
-  MessageSquare,
+  Tag,
+  User,
 } from 'lucide-react';
 import { usePlatform } from '../../context/PlatformContext.tsx';
+import { useCustomerAuth } from '../../context/CustomerAuthContext.tsx';
 import { Link, useRouter } from '../../lib/router.tsx';
 import { BannerStrip } from '../common/BannerStrip.tsx';
+import { PublicPopupBanner } from '../common/PublicPopupBanner.tsx';
 import { safeExternalHref } from '../../lib/format.ts';
 import { PWAInstallButton } from '../common/PWAInstallButton.tsx';
 import { OfflineIndicator } from '../common/OfflineIndicator.tsx';
 import { CategoryVisual } from '../common/CategoryIcon.tsx';
 import { DaleelAssistantWidget } from '../common/DaleelAssistantWidget.tsx';
+import { NotificationBell } from '../common/NotificationBell.tsx';
 
 export function PublicLayout({ children }: { children: React.ReactNode }) {
   const { settings, categories, socialLinks, pages, uiDisplayConfig } = usePlatform();
+  const { customer } = useCustomerAuth();
   const { pathname } = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
   const siteName = settings.site_name || 'دليل | DALEEL';
-  const mainLogo = settings.main_logo || settings.mini_logo;
+  const mainLogo =
+    settings.main_logo ||
+    settings.mini_logo ||
+    '/assets/aistudio/1796372444639_3f618798.png';
 
   const navItems = [
     { label: 'الرئيسية', to: '/' },
-    { label: 'جميع الإعلانات', to: '/ads' },
+    { label: 'الإعلانات', to: '/ads' },
+    { label: 'العروض', to: '/offers' },
+    { label: 'الباقات', to: '/packages' },
     { label: 'من نحن', to: '/about' },
     { label: 'تواصل معنا', to: '/contact' },
   ];
@@ -37,7 +60,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
   const isAdsRoute = pathname === '/ads' || pathname.startsWith('/category/') || pathname.startsWith('/ad/');
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 pb-16 md:pb-0">
+    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 pb-28 md:pb-0">
       {/* Optional Site Top Banner */}
       <BannerStrip placement="site_top" />
 
@@ -80,91 +103,173 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
             })}
           </nav>
 
-          {/* Zone 3: PWA Install + Primary Action + Mobile Menu Toggle */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          {/* Zone 3: Notifications + PWA Install + Primary Action + Mobile Menu Toggle */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <NotificationBell mode="customer" />
             <div className="hidden sm:block">
               <PWAInstallButton variant="compact" />
             </div>
+            <Link
+              to={customer ? '/dashboard' : '/login'}
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-sm font-bold text-slate-900 bg-[#F1F5F9] hover:bg-slate-200/80 border border-slate-200 rounded-xl transition-colors whitespace-nowrap shrink-0"
+            >
+              <User className="w-4 h-4" />
+              <span>{customer ? 'لوحتي' : 'دخول العملاء'}</span>
+            </Link>
             <Link
               to="/advertise"
               className="hidden sm:inline-flex items-center justify-center px-5 py-2.5 text-sm font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition-colors whitespace-nowrap shrink-0 shadow-xs"
             >
               أعلن معنا
             </Link>
-            <div className="sm:hidden">
-              <PWAInstallButton variant="compact" />
-            </div>
             <button
               type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="md:hidden p-2 rounded-lg text-slate-700 hover:bg-slate-100 transition-colors"
+              className="md:hidden p-2 rounded-lg text-slate-700 hover:bg-slate-100 transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
               aria-label={mobileMenuOpen ? 'إغلاق القائمة' : 'فتح القائمة'}
+              aria-expanded={mobileMenuOpen}
             >
               {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
             </button>
           </div>
         </div>
 
-        {/* Mobile Drawer */}
+        {/* Mobile Drawer — Clean Secondary Navigation + Quick Categories (no bottom-bar duplication) */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-white border-b border-slate-200 px-4 py-4 space-y-4 max-h-[80vh] overflow-y-auto">
-            <div className="space-y-1.5">
-              {navItems.map((item) => (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  onClick={() => setMobileMenuOpen(false)}
-                  className={`block px-3 py-2.5 rounded-xl text-sm font-medium ${
-                    pathname === item.to
-                      ? 'bg-[#F1F5F9] text-slate-900 font-bold'
-                      : 'text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  {item.label}
-                </Link>
-              ))}
-            </div>
-
-            {categories.length > 0 && (
-              <div className="pt-3 border-t border-slate-100">
-                <div className="text-xs font-bold text-slate-400 mb-2.5 px-1">التصنيفات السريعة</div>
-                <div className="grid grid-cols-4 gap-2">
-                  {categories.slice(0, 8).map((cat) => (
+          <>
+            <div
+              className="md:hidden fixed inset-x-0 top-16 bottom-0 z-30 bg-slate-900/40 backdrop-blur-[1px]"
+              onClick={() => setMobileMenuOpen(false)}
+              aria-hidden="true"
+            />
+            <div className="md:hidden relative z-40 bg-white border-b border-slate-200 px-4 py-4 space-y-4 max-h-[75vh] overflow-y-auto shadow-lg">
+              {/* Customer Account Quick Card */}
+              <div className="rounded-xl bg-[#F8FAFC] border border-slate-200 p-3 flex items-center justify-between gap-2">
+                {customer ? (
+                  <>
+                    <div className="min-w-0">
+                      <div className="text-xs font-extrabold text-slate-900 truncate">
+                        {customer.fullName}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">{customer.email}</div>
+                    </div>
                     <Link
-                      key={cat.id}
-                      to={`/category/${encodeURIComponent(cat.slug)}`}
+                      to="/dashboard"
                       onClick={() => setMobileMenuOpen(false)}
-                      className="group flex flex-col items-center text-center p-2 rounded-xl bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-slate-100 transition-colors"
+                      className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold shrink-0"
                     >
-                      <CategoryVisual
-                        icon={cat.icon}
-                        image={cat.image}
-                        name={cat.name}
-                        mode={uiDisplayConfig.categoryDisplayMode}
-                        shape={uiDisplayConfig.categoryIconShape}
-                        size="sm"
-                        className="mb-1.5"
-                      />
-                      <span className="text-[11px] font-bold text-slate-900 line-clamp-1">
-                        {cat.name}
-                      </span>
+                      لوحة المعلن
                     </Link>
-                  ))}
-                </div>
+                  </>
+                ) : (
+                  <div className="w-full grid grid-cols-2 gap-2">
+                    <Link
+                      to="/login"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="py-2 rounded-xl bg-slate-900 text-white text-xs font-bold text-center"
+                    >
+                      دخول العملاء
+                    </Link>
+                    <Link
+                      to="/register"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="py-2 rounded-xl bg-white border border-slate-200 text-slate-900 text-xs font-bold text-center"
+                    >
+                      حساب جديد
+                    </Link>
+                  </div>
+                )}
               </div>
-            )}
 
-            <div className="pt-2 space-y-2">
-              <Link
-                to="/advertise"
-                onClick={() => setMobileMenuOpen(false)}
-                className="block text-center px-4 py-2.5 rounded-xl text-sm font-bold text-white bg-slate-900"
-              >
-                أعلن معنا
-              </Link>
-              <PWAInstallButton variant="full" />
+              <div className="grid grid-cols-2 gap-2">
+                {[
+                  { label: 'باقات الإعلانات', to: '/packages' },
+                  { label: 'أعلن معنا', to: '/advertise' },
+                  { label: 'من نحن', to: '/about' },
+                  { label: 'تواصل معنا', to: '/contact' },
+                ].map((item) => {
+                  const active = pathname === item.to;
+                  return (
+                    <Link
+                      key={item.to}
+                      to={item.to}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`px-3 py-2.5 rounded-xl text-xs font-bold text-center border transition-colors ${
+                        active
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-[#F8FAFC] text-slate-800 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </div>
+
+              {pages.filter((p) => p.slug !== 'about').length > 0 && (
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {pages
+                    .filter((p) => p.slug !== 'about')
+                    .map((p) => (
+                      <Link
+                        key={p.id}
+                        to={`/page/${encodeURIComponent(p.slug)}`}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                          pathname === `/page/${encodeURIComponent(p.slug)}`
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-600 border-slate-200'
+                        }`}
+                      >
+                        {p.title}
+                      </Link>
+                    ))}
+                </div>
+              )}
+
+              {categories.length > 0 && (
+                <div className="pt-3 border-t border-slate-100">
+                  <div className="flex items-center justify-between mb-2.5 px-1">
+                    <span className="text-xs font-bold text-slate-500">التصنيفات السريعة</span>
+                    <Link
+                      to="/ads"
+                      onClick={() => setMobileMenuOpen(false)}
+                      className="text-[11px] font-bold text-slate-700 hover:underline"
+                    >
+                      عرض الكل
+                    </Link>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {categories.slice(0, 8).map((cat) => (
+                      <Link
+                        key={cat.id}
+                        to={`/category/${encodeURIComponent(cat.slug)}`}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="group flex flex-col items-center text-center p-2 rounded-xl bg-[#F8FAFC] hover:bg-[#F1F5F9] border border-slate-100 transition-colors"
+                      >
+                        <CategoryVisual
+                          icon={cat.icon}
+                          image={cat.image}
+                          name={cat.name}
+                          mode={uiDisplayConfig.categoryDisplayMode}
+                          shape={uiDisplayConfig.categoryIconShape}
+                          size="sm"
+                          className="mb-1.5"
+                        />
+                        <span className="text-[11px] font-bold text-slate-900 line-clamp-1">
+                          {cat.name}
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="pt-1">
+                <PWAInstallButton variant="full" />
+              </div>
             </div>
-          </div>
+          </>
         )}
       </header>
 
@@ -236,6 +341,21 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
                 <li>
                   <Link to="/ads" className="hover:text-slate-900 transition-colors">
                     تصفح جميع الإعلانات
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/offers" className="hover:text-slate-900 transition-colors">
+                    العروض والخصومات
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/packages" className="hover:text-slate-900 transition-colors">
+                    باقات الاشتراك والإعلانات
+                  </Link>
+                </li>
+                <li>
+                  <Link to={customer ? '/dashboard' : '/login'} className="hover:text-slate-900 transition-colors">
+                    {customer ? 'لوحة المعلن (حسابي)' : 'تسجيل دخول المعلنين'}
                   </Link>
                 </li>
                 <li>
@@ -351,14 +471,14 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
           </Link>
 
           <Link
-            to="/contact"
+            to="/offers"
             onClick={() => setMobileMenuOpen(false)}
             className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[11px] font-bold transition-colors ${
-              pathname === '/contact' ? 'text-slate-900' : 'text-slate-500'
+              pathname === '/offers' ? 'text-slate-900' : 'text-slate-500'
             }`}
           >
-            <MessageSquare className="w-5 h-5" />
-            <span>تواصل</span>
+            <Tag className="w-5 h-5" />
+            <span>العروض</span>
           </Link>
 
           <button
@@ -374,6 +494,7 @@ export function PublicLayout({ children }: { children: React.ReactNode }) {
         </div>
       </nav>
 
+      <PublicPopupBanner />
       <DaleelAssistantWidget />
       <OfflineIndicator />
     </div>

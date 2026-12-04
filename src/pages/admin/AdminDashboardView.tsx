@@ -9,11 +9,27 @@ import {
   Inbox,
   Bell,
   Eye,
+  Image as ImageIcon,
+  Plus,
+  Home,
+  Settings,
+  Megaphone,
+  Mail,
+  Users,
+  CreditCard,
+  ClipboardCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { adminFetch } from '../../lib/adminApi.ts';
 import { AD_STATUS_LABELS, formatArabicDateTime, REQUEST_STATUS_LABELS } from '../../lib/format.ts';
 import { AdRequestItem, AdStatus, RequestStatus } from '../../types/daleel.ts';
+import {
+  AdminPageHeader,
+  LoadingState,
+  QuickActionCard,
+  StatisticsCard,
+} from '../../components/admin/ui/index.ts';
+import type { AdminNavIntent } from './AdminPanel.tsx';
 
 interface DashboardData {
   kpis: {
@@ -25,10 +41,20 @@ interface DashboardData {
     archivedAds: number;
     featuredAds: number;
     totalCategories: number;
+    activeBanners?: number;
     totalRequests: number;
     newRequests: number;
     unreadMessages: number;
     totalViews: number;
+    totalCustomers?: number;
+    activeCustomers?: number;
+    suspendedCustomers?: number;
+    pendingPayments?: number;
+    approvedPaymentsTotal?: number;
+    approvedPaymentsCount?: number;
+    pendingCustomerAds?: number;
+    pendingEditRequests?: number;
+    activeCustomerCredits?: number;
   };
   charts: {
     statusBreakdown: Record<string, number>;
@@ -49,7 +75,7 @@ interface DashboardData {
 
 function SimpleBarChart({
   data,
-  color = '#2563EB',
+  color = '#0F172A',
   emptyText = 'لا توجد بيانات زمنية مسجلة بعد',
 }: {
   data: Array<{ label: string; count: number }>;
@@ -71,7 +97,7 @@ function SimpleBarChart({
         const pct = Math.max(Math.round((item.count / maxVal) * 100), 4);
         return (
           <div key={item.label} className="flex-1 flex flex-col items-center gap-1.5 min-w-0">
-            <span className="text-[11px] font-bold text-[#172554] tabular-nums">{item.count}</span>
+            <span className="text-[11px] font-bold text-slate-900 tabular-nums">{item.count}</span>
             <div className="w-full h-32 bg-slate-100 rounded-t-lg flex items-end overflow-hidden">
               <div
                 style={{ height: `${pct}%`, backgroundColor: color }}
@@ -88,7 +114,11 @@ function SimpleBarChart({
   );
 }
 
-export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: string) => void }) {
+export function AdminDashboardView({
+  onNavigateTab,
+}: {
+  onNavigateTab: (tab: string, intent?: Omit<AdminNavIntent, 'nonce'>) => void;
+}) {
   const { getFreshToken } = useAuth();
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -118,10 +148,9 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
 
   if (loading) {
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {[1, 2, 3, 4, 5, 6].map((n) => (
-          <div key={n} className="h-28 bg-white rounded-2xl border border-slate-200 animate-pulse" />
-        ))}
+      <div className="space-y-6">
+        <LoadingState rows={6} variant="cards" />
+        <LoadingState rows={4} variant="list" />
       </div>
     );
   }
@@ -133,18 +162,6 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
       </div>
     );
   }
-
-  const kpiCards = [
-    { label: 'إجمالي الإعلانات', value: data.kpis.totalAds, icon: FileText, accent: 'text-[#172554]' },
-    { label: 'الإعلانات النشطة', value: data.kpis.activeAds, icon: CheckCircle2, accent: 'text-emerald-600' },
-    { label: 'الإعلانات المنتهية', value: data.kpis.expiredAds, icon: Clock, accent: 'text-red-600' },
-    { label: 'الإعلانات المسودة', value: data.kpis.draftAds, icon: FileEdit, accent: 'text-slate-600' },
-    { label: 'الإعلانات المميزة', value: data.kpis.featuredAds, icon: Star, accent: 'text-[#F59E0B]' },
-    { label: 'إجمالي التصنيفات', value: data.kpis.totalCategories, icon: Layers, accent: 'text-[#2563EB]' },
-    { label: 'إجمالي طلبات الإعلان', value: data.kpis.totalRequests, icon: Inbox, accent: 'text-[#172554]' },
-    { label: 'الطلبات الجديدة', value: data.kpis.newRequests, icon: Bell, accent: 'text-amber-600' },
-    { label: 'إجمالي المشاهدات', value: data.kpis.totalViews, icon: Eye, accent: 'text-[#2563EB]' },
-  ];
 
   const totalCatAds = Math.max(
     data.charts.categoryDistribution.reduce((acc, c) => acc + c.count, 0),
@@ -159,39 +176,207 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
 
   return (
     <div className="space-y-6 sm:space-y-8">
+      <AdminPageHeader
+        title="لوحة الأداء والاختصارات"
+        description="نظرة فورية على حالة الإعلانات، المشاهدات، الطلبات الواردة، وأسرع مهام الإدارة اليومية."
+        actions={
+          <button
+            type="button"
+            onClick={() => onNavigateTab('ads', { openCreate: true })}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-bold transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>إضافة إعلان جديد</span>
+          </button>
+        }
+      />
+
+      {/* Quick Actions */}
+      <section aria-label="الإجراءات السريعة" className="space-y-3">
+        <h3 className="font-display text-sm font-bold text-slate-700">إجراءات سريعة</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          <QuickActionCard
+            variant="primary"
+            title="نشر إعلان جديد"
+            subtitle="معالج إرشادي من 5 خطوات"
+            icon={Megaphone}
+            onClick={() => onNavigateTab('ads', { openCreate: true })}
+          />
+          <QuickActionCard
+            title="إضافة بنر ترويجي"
+            subtitle="صورة أو فيديو في الرئيسية أو العروض"
+            icon={ImageIcon}
+            onClick={() => onNavigateTab('banners', { openCreate: true })}
+          />
+          <QuickActionCard
+            title="إضافة تصنيف جديد"
+            subtitle="تنظيم الأقسام وأيقوناتها"
+            icon={Layers}
+            onClick={() => onNavigateTab('categories', { openCreate: true })}
+          />
+          <QuickActionCard
+            title="تخصيص الصفحة الرئيسية"
+            subtitle="الترتيب، الخلفية، والنصوص"
+            icon={Home}
+            onClick={() => onNavigateTab('homepage')}
+          />
+          <QuickActionCard
+            title="مراجعة طلبات العملاء"
+            subtitle="متابعة الطلبات وتحويلها لإعلانات"
+            icon={Inbox}
+            badge={data.kpis.newRequests > 0 ? `${data.kpis.newRequests} جديد` : undefined}
+            onClick={() =>
+              onNavigateTab('requests', data.kpis.newRequests > 0 ? { statusFilter: 'new' } : undefined)
+            }
+          />
+          <QuickActionCard
+            title="إعدادات المنصة والهوية"
+            subtitle="الشعارات، الألوان، والمدن"
+            icon={Settings}
+            onClick={() => onNavigateTab('settings')}
+          />
+          <QuickActionCard
+            title="مراجعة المدفوعات والباقات"
+            subtitle="تأكيد الإيصالات وإضافة الأرصدة"
+            icon={CreditCard}
+            badge={
+              (data.kpis.pendingPayments ?? 0) > 0
+                ? `${data.kpis.pendingPayments} بانتظار المراجعة`
+                : undefined
+            }
+            onClick={() => onNavigateTab('packages_payments')}
+          />
+          <QuickActionCard
+            title="مراجعة إعلانات العملاء"
+            subtitle="الاعتماد وطلبات التعديل النهائي"
+            icon={ClipboardCheck}
+            badge={
+              (data.kpis.pendingCustomerAds ?? 0) + (data.kpis.pendingEditRequests ?? 0) > 0
+                ? `${(data.kpis.pendingCustomerAds ?? 0) + (data.kpis.pendingEditRequests ?? 0)} معلق`
+                : undefined
+            }
+            onClick={() => onNavigateTab('customer_reviews')}
+          />
+          <QuickActionCard
+            title="إدارة العملاء"
+            subtitle="الأرصدة والباقات والمخالفات"
+            icon={Users}
+            onClick={() => onNavigateTab('customers')}
+          />
+        </div>
+      </section>
+
       {/* KPIs */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-        {kpiCards.map((kpi, idx) => {
-          const Icon = kpi.icon;
-          const isLastOdd = idx === kpiCards.length - 1 && kpiCards.length % 2 === 1;
-          return (
-            <div
-              key={kpi.label}
-              className={`bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-5 flex items-center justify-between gap-2 ${
-                isLastOdd ? 'col-span-2 lg:col-span-1' : ''
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
-                  {kpi.label}
-                </div>
-                <div className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1 sm:mt-1.5 tabular-nums">
-                  {new Intl.NumberFormat('ar-SA').format(kpi.value)}
-                </div>
-              </div>
-              <div
-                className={`w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-slate-50 flex items-center justify-center shrink-0 ${kpi.accent}`}
-              >
-                <Icon className="w-4 h-4 sm:w-5 sm:h-5" />
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      <section aria-label="المؤشرات الرئيسية" className="space-y-3">
+        <h3 className="font-display text-sm font-bold text-slate-700">إحصائيات المنصة الحية</h3>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <StatisticsCard
+            label="إجمالي الإعلانات"
+            value={data.kpis.totalAds}
+            icon={FileText}
+            onClick={() => onNavigateTab('ads')}
+          />
+          <StatisticsCard
+            label="الإعلانات النشطة"
+            value={data.kpis.activeAds}
+            icon={CheckCircle2}
+            accentClass="text-emerald-600"
+            onClick={() => onNavigateTab('ads', { statusFilter: 'active' })}
+          />
+          <StatisticsCard
+            label="المسودات والموقوفة"
+            value={data.kpis.draftAds + data.kpis.pausedAds}
+            sublabel={`${data.kpis.draftAds} مسودة · ${data.kpis.pausedAds} موقوف`}
+            icon={FileEdit}
+            accentClass="text-amber-600"
+            onClick={() => onNavigateTab('ads', { statusFilter: 'draft' })}
+          />
+          <StatisticsCard
+            label="الإعلانات المنتهية"
+            value={data.kpis.expiredAds}
+            icon={Clock}
+            accentClass="text-red-600"
+            onClick={() => onNavigateTab('ads', { statusFilter: 'expired' })}
+          />
+          <StatisticsCard
+            label="الإعلانات المميزة"
+            value={data.kpis.featuredAds}
+            icon={Star}
+            accentClass="text-amber-500"
+            onClick={() => onNavigateTab('ads')}
+          />
+          <StatisticsCard
+            label="البنرات النشطة"
+            value={data.kpis.activeBanners ?? 0}
+            icon={ImageIcon}
+            accentClass="text-slate-800"
+            onClick={() => onNavigateTab('banners')}
+          />
+          <StatisticsCard
+            label="إجمالي التصنيفات"
+            value={data.kpis.totalCategories}
+            icon={Layers}
+            accentClass="text-slate-800"
+            onClick={() => onNavigateTab('categories')}
+          />
+          <StatisticsCard
+            label="الطلبات الجديدة"
+            value={data.kpis.newRequests}
+            sublabel={`من إجمالي ${data.kpis.totalRequests} طلب`}
+            icon={Bell}
+            accentClass="text-amber-600"
+            onClick={() => onNavigateTab('requests', { statusFilter: 'new' })}
+          />
+          <StatisticsCard
+            label="رسائل غير مقروءة"
+            value={data.kpis.unreadMessages}
+            icon={Mail}
+            accentClass="text-slate-800"
+            onClick={() => onNavigateTab('messages')}
+          />
+          <StatisticsCard
+            label="إجمالي المشاهدات"
+            value={data.kpis.totalViews}
+            icon={Eye}
+            accentClass="text-slate-800"
+          />
+          <StatisticsCard
+            label="العملاء المسجلون"
+            value={data.kpis.totalCustomers ?? 0}
+            sublabel={`نشط: ${data.kpis.activeCustomers ?? 0} · موقوف: ${data.kpis.suspendedCustomers ?? 0}`}
+            icon={Users}
+            accentClass="text-slate-900"
+            onClick={() => onNavigateTab('customers')}
+          />
+          <StatisticsCard
+            label="مدفوعات قيد المراجعة"
+            value={data.kpis.pendingPayments ?? 0}
+            sublabel={`إعلانات بانتظار المراجعة: ${data.kpis.pendingCustomerAds ?? 0}`}
+            icon={CreditCard}
+            accentClass="text-amber-600"
+            onClick={() => onNavigateTab('packages_payments')}
+          />
+          <StatisticsCard
+            label="طلبات التعديل والأرصدة"
+            value={data.kpis.pendingEditRequests ?? 0}
+            sublabel={`أرصدة متاحة للعملاء: ${data.kpis.activeCustomerCredits ?? 0}`}
+            icon={ClipboardCheck}
+            accentClass="text-slate-800"
+            onClick={() => onNavigateTab('customer_reviews')}
+          />
+          <StatisticsCard
+            label="إجمالي مبيعات الباقات"
+            value={Number(data.kpis.approvedPaymentsTotal ?? 0).toLocaleString('ar-EG')}
+            sublabel={`مدفوعات مؤكدة: ${data.kpis.approvedPaymentsCount ?? 0}`}
+            icon={CreditCard}
+            accentClass="text-emerald-700"
+            onClick={() => onNavigateTab('packages_payments')}
+          />
+        </div>
+      </section>
 
       {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-        {/* Views Chart (Daily / Monthly Toggle) */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6">
           <div className="flex items-center justify-between gap-3 mb-2">
             <h3 className="font-display text-sm sm:text-base font-bold text-slate-900">
@@ -229,7 +414,6 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
           </div>
         </div>
 
-        {/* Ads Growth */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6">
           <h3 className="font-display text-sm sm:text-base font-bold text-slate-900 mb-2">
             نمو الإعلانات (آخر 6 أشهر)
@@ -241,9 +425,8 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
           </div>
         </div>
 
-        {/* Category Distribution */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-          <h3 className="font-display text-base font-bold text-[#172554]">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
+          <h3 className="font-display text-base font-bold text-slate-900">
             توزيع الإعلانات حسب التصنيف
           </h3>
           <div className="space-y-3">
@@ -253,14 +436,14 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
                 <div key={cat.name} className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-700">{cat.name}</span>
-                    <span className="font-bold text-[#172554] tabular-nums">
+                    <span className="font-bold text-slate-900 tabular-nums">
                       {cat.count} ({pct}%)
                     </span>
                   </div>
                   <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
                     <div
                       style={{ width: `${pct}%` }}
-                      className="h-full bg-[#2563EB] rounded-full"
+                      className="h-full bg-slate-900 rounded-full"
                     />
                   </div>
                 </div>
@@ -269,9 +452,8 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
           </div>
         </div>
 
-        {/* Status Breakdown */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-          <h3 className="font-display text-base font-bold text-[#172554]">حالة الإعلانات</h3>
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
+          <h3 className="font-display text-base font-bold text-slate-900">حالة الإعلانات</h3>
           <div className="space-y-3">
             {statusEntries.map(([st, cnt]) => {
               const pct = Math.round((cnt / totalStatusAds) * 100);
@@ -289,7 +471,7 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
                     <span className="font-medium text-slate-700">
                       {AD_STATUS_LABELS[st as AdStatus] || st}
                     </span>
-                    <span className="font-bold text-[#172554] tabular-nums">
+                    <span className="font-bold text-slate-900 tabular-nums">
                       {cnt} ({pct}%)
                     </span>
                   </div>
@@ -305,15 +487,15 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
 
       {/* Recent Requests & Audit Log */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-display text-base font-bold text-[#172554]">
+            <h3 className="font-display text-base font-bold text-slate-900">
               أحدث طلبات نشر الإعلان
             </h3>
             <button
               type="button"
               onClick={() => onNavigateTab('requests')}
-              className="text-xs font-bold text-[#2563EB] hover:underline"
+              className="text-xs font-bold text-slate-700 hover:text-slate-900 hover:underline min-h-[36px] px-2"
             >
               عرض الكل
             </button>
@@ -324,13 +506,13 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
             <div className="divide-y divide-slate-100">
               {data.recentRequests.map((req) => (
                 <div key={req.id} className="py-3 flex items-center justify-between gap-3 text-xs">
-                  <div>
-                    <div className="font-bold text-[#172554]">{req.customerName}</div>
-                    <div className="text-slate-500 mt-0.5">
+                  <div className="min-w-0">
+                    <div className="font-bold text-slate-900 truncate">{req.customerName}</div>
+                    <div className="text-slate-500 mt-0.5 truncate">
                       {req.advertisementType} · {req.phone}
                     </div>
                   </div>
-                  <span className="font-semibold text-[#2563EB] whitespace-nowrap">
+                  <span className="font-semibold text-slate-800 whitespace-nowrap shrink-0">
                     {REQUEST_STATUS_LABELS[req.status as RequestStatus] || req.status}
                   </span>
                 </div>
@@ -339,13 +521,13 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
           )}
         </div>
 
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+        <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <h3 className="font-display text-base font-bold text-[#172554]">سجل العمليات الإدارية</h3>
+            <h3 className="font-display text-base font-bold text-slate-900">سجل العمليات الإدارية</h3>
             <button
               type="button"
               onClick={() => onNavigateTab('team')}
-              className="text-xs font-bold text-[#2563EB] hover:underline"
+              className="text-xs font-bold text-slate-700 hover:text-slate-900 hover:underline min-h-[36px] px-2"
             >
               السجل الكامل
             </button>
@@ -357,7 +539,7 @@ export function AdminDashboardView({ onNavigateTab }: { onNavigateTab: (tab: str
               {data.recentLogs.map((log) => (
                 <div key={log.id} className="py-2.5 flex items-center justify-between gap-2 text-xs">
                   <div className="truncate">
-                    <span className="font-bold text-[#172554]">{log.action}</span>
+                    <span className="font-bold text-slate-900">{log.action}</span>
                     <span className="text-slate-400 mx-1.5">·</span>
                     <span className="text-slate-500">{log.adminEmail}</span>
                   </div>

@@ -70,7 +70,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 ? 'border-emerald-200 text-emerald-900'
                 : t.type === 'error'
                 ? 'border-red-200 text-red-900'
-                : 'border-slate-200 text-[#172554]'
+                : 'border-slate-200 text-slate-900'
             }`}
           >
             {t.type === 'success' ? (
@@ -78,7 +78,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             ) : t.type === 'error' ? (
               <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             ) : (
-              <Info className="w-5 h-5 text-[#2563EB] shrink-0 mt-0.5" />
+              <Info className="w-5 h-5 text-slate-900 shrink-0 mt-0.5" />
             )}
             <p className="flex-1 leading-relaxed font-medium">{t.message}</p>
             <button
@@ -101,7 +101,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
           aria-modal="true"
         >
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xl max-w-md w-full p-6 space-y-4">
-            <h3 className="text-lg font-bold text-[#172554]">{confirmState.opts.title}</h3>
+            <h3 className="text-lg font-bold text-slate-900">{confirmState.opts.title}</h3>
             <p className="text-sm text-slate-600 leading-relaxed">{confirmState.opts.message}</p>
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
@@ -117,7 +117,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 className={`px-4 py-2 text-sm font-medium text-white rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                   confirmState.opts.danger
                     ? 'bg-red-600 hover:bg-red-700'
-                    : 'bg-[#2563EB] hover:bg-blue-700'
+                    : 'bg-slate-900 hover:bg-slate-800'
                 }`}
               >
                 {confirmState.opts.confirmText || 'تأكيد'}

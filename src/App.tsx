@@ -2,7 +2,9 @@ import React from 'react';
 import { RouterProvider, useRouter } from './lib/router.tsx';
 import { ToastProvider } from './context/ToastContext.tsx';
 import { AuthProvider } from './context/AuthContext.tsx';
+import { CustomerAuthProvider } from './context/CustomerAuthContext.tsx';
 import { PlatformProvider } from './context/PlatformContext.tsx';
+import { MascotProvider } from './context/MascotContext.tsx';
 import { AssistantProvider } from './context/AssistantContext.tsx';
 import { PublicLayout } from './components/layout/PublicLayout.tsx';
 import { HomePage } from './pages/public/HomePage.tsx';
@@ -11,9 +13,18 @@ import { AdDetailPage } from './pages/public/AdDetailPage.tsx';
 import { AboutPage } from './pages/public/AboutPage.tsx';
 import { ContactPage } from './pages/public/ContactPage.tsx';
 import { AdvertisePage } from './pages/public/AdvertisePage.tsx';
+import { OffersPage } from './pages/public/OffersPage.tsx';
+import { PackagesPage } from './pages/public/PackagesPage.tsx';
+import {
+  CustomerForgotPasswordPage,
+  CustomerLoginPage,
+  CustomerRegisterPage,
+} from './pages/public/CustomerAuthPages.tsx';
+import { CustomerDashboardPage } from './pages/public/CustomerDashboardPage.tsx';
 import { DynamicPage } from './pages/public/DynamicPage.tsx';
 import { NotFoundPage } from './pages/public/NotFoundPage.tsx';
 import { AdminPanel } from './pages/admin/AdminPanel.tsx';
+import { AppEntrySplash } from './components/common/AppEntrySplash.tsx';
 
 function AppRoutes() {
   const { pathname } = useRouter();
@@ -29,6 +40,18 @@ function AppRoutes() {
     content = <HomePage />;
   } else if (cleanPath === '/ads') {
     content = <AdsListPage />;
+  } else if (cleanPath === '/offers') {
+    content = <OffersPage />;
+  } else if (cleanPath === '/packages') {
+    content = <PackagesPage />;
+  } else if (cleanPath === '/login') {
+    content = <CustomerLoginPage />;
+  } else if (cleanPath === '/register') {
+    content = <CustomerRegisterPage />;
+  } else if (cleanPath === '/forgot-password') {
+    content = <CustomerForgotPasswordPage />;
+  } else if (cleanPath === '/dashboard') {
+    content = <CustomerDashboardPage />;
   } else if (cleanPath.startsWith('/category/')) {
     const slug = cleanPath.slice('/category/'.length);
     content = slug ? <AdsListPage categorySlug={slug} /> : <NotFoundPage />;
@@ -56,11 +79,16 @@ export default function App() {
     <RouterProvider>
       <ToastProvider>
         <AuthProvider>
-          <PlatformProvider>
-            <AssistantProvider>
-              <AppRoutes />
-            </AssistantProvider>
-          </PlatformProvider>
+          <CustomerAuthProvider>
+            <PlatformProvider>
+              <MascotProvider>
+                <AssistantProvider>
+                  <AppEntrySplash />
+                  <AppRoutes />
+                </AssistantProvider>
+              </MascotProvider>
+            </PlatformProvider>
+          </CustomerAuthProvider>
         </AuthProvider>
       </ToastProvider>
     </RouterProvider>

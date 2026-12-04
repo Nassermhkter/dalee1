@@ -1,24 +1,59 @@
-import React, { useEffect, useState } from 'react';
-import { Save, ArrowUp, ArrowDown, Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Save,
+  Plus,
+  Trash2,
+  Home,
+  Palette,
+  LayoutGrid,
+  MapPin,
+  Phone,
+  Sparkles,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { usePlatform } from '../../context/PlatformContext.tsx';
 import { useToast } from '../../context/ToastContext.tsx';
+import { useUnsavedChangesWarning } from '../../hooks/useUnsavedChangesWarning.ts';
 import { adminFetch } from '../../lib/adminApi.ts';
-import { AD_TYPE_LABELS, CURRENCY_OPTIONS } from '../../lib/format.ts';
+import { CURRENCY_OPTIONS } from '../../lib/format.ts';
 import {
-  AdType,
   CategoryDisplayMode,
   CategoryIconShape,
   CategoryIconSize,
-  HomeSectionConfig,
   SocialLink,
   UiDisplayConfig,
-  WhatsNewConfig,
 } from '../../types/daleel.ts';
 import { ImageUploadField } from '../../components/admin/ImageUploadField.tsx';
 import { CategoryVisual } from '../../components/common/CategoryIcon.tsx';
+import {
+  AdminPageHeader,
+  CollapsibleSection,
+  LoadingState,
+  StickyActionBar,
+} from '../../components/admin/ui/index.ts';
 
-export function AdminSettingsView() {
+const GENERAL_KEYS = [
+  'site_name',
+  'site_slogan',
+  'default_currency',
+  'site_description',
+  'main_logo',
+  'mini_logo',
+  'favicon_url',
+  'og_image',
+  'color_navy',
+  'color_primary',
+  'color_gold',
+  'color_bg',
+  'contact_phone',
+  'contact_whatsapp',
+  'contact_email',
+  'contact_address',
+  'footer_description',
+  'copyright_text',
+] as const;
+
+export function AdminSettingsView({ onNavigateTab }: { onNavigateTab?: (tab: string) => void }) {
   const { getFreshToken } = useAuth();
   const { refreshBootstrap } = usePlatform();
   const { showToast } = useToast();
@@ -28,13 +63,6 @@ export function AdminSettingsView() {
 
   const [settingsMap, setSettingsMap] = useState<Record<string, string>>({});
   const [citiesText, setCitiesText] = useState('');
-  const [homeSections, setHomeSections] = useState<HomeSectionConfig[]>([]);
-  const [whatsNew, setWhatsNew] = useState<WhatsNewConfig>({
-    visible: true,
-    limit: 6,
-    types: ['job', 'product', 'store', 'real_estate', 'service', 'general'],
-    sortBy: 'newest',
-  });
   const [uiDisplay, setUiDisplay] = useState<UiDisplayConfig>({
     categoryDisplayMode: 'icon',
     categoryIconShape: 'rounded',
@@ -46,6 +74,27 @@ export function AdminSettingsView() {
     defaultAdsView: 'grid',
   });
   const [socials, setSocials] = useState<SocialLink[]>([]);
+  const [savedSnapshot, setSavedSnapshot] = useState('');
+
+  const buildSnapshot = (
+    map: Record<string, string>,
+    cities: string,
+    ui: UiDisplayConfig,
+    links: SocialLink[]
+  ) => {
+    const picked: Record<string, string> = {};
+    for (const k of GENERAL_KEYS) {
+      picked[k] = map[k] ?? '';
+    }
+    return JSON.stringify({ picked, cities, ui, links });
+  };
+
+  const currentSnapshot = useMemo(
+    () => buildSnapshot(settingsMap, citiesText, uiDisplay, socials),
+    [settingsMap, citiesText, uiDisplay, socials]
+  );
+  const isDirty = Boolean(savedSnapshot) && currentSnapshot !== savedSnapshot;
+  useUnsavedChangesWarning(isDirty);
 
   useEffect(() => {
     let active = true;
@@ -56,38 +105,38 @@ export function AdminSettingsView() {
       .then((res) => {
         if (!active) return;
         const s = res.settings || {};
-        setSettingsMap(s);
+        let initCities = '';
         try {
           const parsedCities = JSON.parse(s.cities_list || '[]');
-          setCitiesText(Array.isArray(parsedCities) ? parsedCities.join('\n') : '');
+          initCities = Array.isArray(parsedCities) ? parsedCities.join('\n') : '';
         } catch {
-          setCitiesText('');
+          initCities = '';
         }
-        try {
-          const parsedSec = JSON.parse(s.home_sections || '[]');
-          if (Array.isArray(parsedSec)) {
-            setHomeSections([...parsedSec].sort((a, b) => a.order - b.order));
-          }
-        } catch {
-          // ignore
-        }
-        try {
-          const parsedWN = JSON.parse(s.whats_new_config || '{}');
-          if (parsedWN && typeof parsedWN === 'object') {
-            setWhatsNew((prev) => ({ ...prev, ...parsedWN }));
-          }
-        } catch {
-          // ignore
-        }
+        let initUi: UiDisplayConfig = {
+          categoryDisplayMode: 'icon',
+          categoryIconShape: 'rounded',
+          categoryIconSize: 'md',
+          categoryMobileCols: 3,
+          categoryDesktopCols: 8,
+          adsMobileCols: 2,
+          adsDesktopCols: 3,
+          defaultAdsView: 'grid',
+        };
         try {
           const parsedUi = JSON.parse(s.ui_display_config || '{}');
           if (parsedUi && typeof parsedUi === 'object') {
-            setUiDisplay((prev) => ({ ...prev, ...parsedUi }));
+            initUi = { ...initUi, ...parsedUi };
           }
         } catch {
           // ignore
         }
-        setSocials(res.socialLinks || []);
+        const initSocials = res.socialLinks || [];
+
+        setSettingsMap(s);
+        setCitiesText(initCities);
+        setUiDisplay(initUi);
+        setSocials(initSocials);
+        setSavedSnapshot(buildSnapshot(s, initCities, initUi, initSocials));
       })
       .catch((err) => showToast(err?.message || 'تعذر جلب الإعدادات', 'error'))
       .finally(() => {
@@ -102,38 +151,31 @@ export function AdminSettingsView() {
     setSettingsMap((prev) => ({ ...prev, [key]: val }));
   };
 
-  const moveSection = (index: number, dir: -1 | 1) => {
-    const next = [...homeSections];
-    const targetIdx = index + dir;
-    if (targetIdx < 0 || targetIdx >= next.length) return;
-    const temp = next[index];
-    next[index] = next[targetIdx];
-    next[targetIdx] = temp;
-    setHomeSections(next.map((item, idx) => ({ ...item, order: idx + 1 })));
-  };
-
-  const toggleWhatsNewType = (type: AdType) => {
-    setWhatsNew((prev) => {
-      const exists = prev.types.includes(type);
-      const nextTypes = exists ? prev.types.filter((t) => t !== type) : [...prev.types, type];
-      return { ...prev, types: nextTypes };
-    });
-  };
-
   const handleSaveAll = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
+      const latest = await adminFetch<{ settings: Record<string, string> }>(
+        '/api/admin/settings',
+        getFreshToken
+      );
+
       const citiesArr = citiesText
         .split('\n')
         .map((x) => x.trim())
         .filter(Boolean);
 
+      const updatedFields: Record<string, string> = {};
+      for (const k of GENERAL_KEYS) {
+        if (settingsMap[k] !== undefined) {
+          updatedFields[k] = settingsMap[k];
+        }
+      }
+
       const payloadSettings: Record<string, string> = {
-        ...settingsMap,
+        ...(latest.settings || {}),
+        ...updatedFields,
         cities_list: JSON.stringify(citiesArr),
-        home_sections: JSON.stringify(homeSections),
-        whats_new_config: JSON.stringify(whatsNew),
         ui_display_config: JSON.stringify(uiDisplay),
       };
 
@@ -144,6 +186,7 @@ export function AdminSettingsView() {
           socialLinks: socials,
         }),
       });
+      setSavedSnapshot(currentSnapshot);
       await refreshBootstrap();
       showToast('تم حفظ جميع إعدادات المنصة والهوية بنجاح', 'success');
     } catch (err: any) {
@@ -154,35 +197,52 @@ export function AdminSettingsView() {
   };
 
   if (loading) {
-    return <div className="p-8 text-center text-sm text-slate-500">جاري تحميل الإعدادات...</div>;
+    return <LoadingState rows={5} />;
   }
 
   return (
-    <form onSubmit={handleSaveAll} className="space-y-6 sm:space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-        <div>
-          <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-900">
-            إعدادات المنصة والهوية البصرية
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            تعديل الشعارات، الألوان، نصوص الواجهة، ترتيب أقسام الرئيسية، إعدادات الجديد، والتواصل.
-          </p>
-        </div>
-        <button
-          type="submit"
-          disabled={saving}
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold disabled:opacity-60 shrink-0"
-        >
-          <Save className="w-4 h-4" />
-          <span>{saving ? 'جاري الحفظ...' : 'حفظ جميع الإعدادات'}</span>
-        </button>
-      </div>
+    <form onSubmit={handleSaveAll} className="space-y-5 sm:space-y-6">
+      <AdminPageHeader
+        title="إعدادات المنصة والهوية البصرية"
+        description="تعديل الشعارات، الألوان، المدن، تنسيق الشبكة والأيقونات، وبيانات التواصل والتذييل."
+        actions={
+          <button
+            type="submit"
+            disabled={saving}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold disabled:opacity-60 shrink-0"
+          >
+            <Save className="w-4 h-4" />
+            <span>{saving ? 'جاري الحفظ...' : 'حفظ الإعدادات'}</span>
+          </button>
+        }
+      />
 
-      {/* Identity & Logos */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-5">
-        <h3 className="font-display text-base font-bold text-[#172554] border-b border-slate-100 pb-3">
-          الهوية العامة والشعارات
-        </h3>
+      {onNavigateTab && (
+        <div className="rounded-2xl bg-[#F1F5F9] border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="text-xs text-slate-700 leading-relaxed">
+            <strong className="text-slate-900 block mb-0.5">
+              ترتيب أقسام الرئيسية وخلفية الواجهة ونصوص البحث:
+            </strong>
+            تُدار الآن بشكل موحد من صفحة «إدارة الصفحة الرئيسية».
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigateTab('homepage')}
+            className="inline-flex items-center gap-2 px-4 min-h-[44px] rounded-xl bg-white border border-slate-300 hover:bg-slate-50 text-slate-900 text-xs font-bold whitespace-nowrap shrink-0 self-start sm:self-auto"
+          >
+            <Home className="w-4 h-4" />
+            <span>فتح إدارة الصفحة الرئيسية</span>
+          </button>
+        </div>
+      )}
+
+      {/* 1. Identity & Logos */}
+      <CollapsibleSection
+        title="الهوية العامة والشعارات"
+        subtitle="اسم المنصة، الشعار التسويقي، العملة، وصف SEO، والشعارات الأساسية."
+        icon={Sparkles}
+        defaultOpen={true}
+      >
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">اسم المنصة</label>
@@ -190,7 +250,7 @@ export function AdminSettingsView() {
               type="text"
               value={settingsMap.site_name || ''}
               onChange={(e) => setField('site_name', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             />
           </div>
           <div>
@@ -199,7 +259,7 @@ export function AdminSettingsView() {
               type="text"
               value={settingsMap.site_slogan || ''}
               onChange={(e) => setField('site_slogan', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             />
           </div>
           <div>
@@ -207,7 +267,7 @@ export function AdminSettingsView() {
             <select
               value={settingsMap.default_currency || 'ر.ي'}
               onChange={(e) => setField('default_currency', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             >
               {CURRENCY_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -250,8 +310,16 @@ export function AdminSettingsView() {
             onChange={(url) => setField('og_image', url)}
           />
         </div>
+      </CollapsibleSection>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-2">
+      {/* 2. Colors & Theme */}
+      <CollapsibleSection
+        title="الألوان والمظهر العام"
+        subtitle="تخصيص درجات الألوان الأساسية والتفاعلية والخلفية العامة للمنصة."
+        icon={Palette}
+        defaultOpen={false}
+      >
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {[
             { key: 'color_navy', label: 'اللون الأساسي الداكن' },
             { key: 'color_primary', label: 'اللون التفاعلي الأساسي' },
@@ -265,33 +333,33 @@ export function AdminSettingsView() {
                   type="color"
                   value={settingsMap[c.key] || '#0F172A'}
                   onChange={(e) => setField(c.key, e.target.value)}
-                  className="w-10 h-10 rounded-lg border border-slate-200 cursor-pointer"
+                  className="w-11 h-11 rounded-lg border border-slate-200 cursor-pointer shrink-0"
                 />
                 <input
                   type="text"
                   value={settingsMap[c.key] || ''}
                   onChange={(e) => setField(c.key, e.target.value)}
                   dir="ltr"
-                  className="w-full h-10 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono"
+                  className="w-full h-11 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-mono"
                 />
               </div>
             </div>
           ))}
         </div>
-      </section>
+      </CollapsibleSection>
 
-      {/* Grid, Icons & Mobile Experience Customization */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="font-display text-base font-bold text-[#172554]">
-              تخصيص الشبكة وعرض الأيقونات وتجربة الهاتف
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              تحكم بطريقة عرض أيقونات التصنيفات وشكلها وحجمها وعدد الأعمدة الشبكية على الهاتف والكمبيوتر.
-            </p>
+      {/* 3. Grid, Icons & Mobile Experience Customization */}
+      <CollapsibleSection
+        title="تخصيص الشبكة وعرض الأيقونات وتجربة الهاتف"
+        subtitle="التحكم بشكل أيقونات التصنيفات وحجمها وعدد الأعمدة على الهاتف والكمبيوتر."
+        icon={LayoutGrid}
+        defaultOpen={false}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2">
+          <div className="text-xs text-slate-500">
+            تُطبّق هذه التغييرات مباشرة على شبكة التصنيفات وبطاقات الإعلانات للزوار.
           </div>
-          <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 shrink-0">
+          <div className="flex items-center gap-2.5 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 shrink-0 self-start sm:self-auto">
             <span className="text-xs font-bold text-slate-500">معاينة الأيقونة:</span>
             <CategoryVisual
               icon="Store"
@@ -315,7 +383,7 @@ export function AdminSettingsView() {
                   categoryDisplayMode: e.target.value as CategoryDisplayMode,
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             >
               <option value="icon">أيقونة ملونة فقط</option>
               <option value="image">صورة التصنيف المصغرة</option>
@@ -333,7 +401,7 @@ export function AdminSettingsView() {
                   categoryIconShape: e.target.value as CategoryIconShape,
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             >
               <option value="rounded">زوايا دائرية حديثة</option>
               <option value="circle">دائري كامل</option>
@@ -351,7 +419,7 @@ export function AdminSettingsView() {
                   categoryIconSize: e.target.value as CategoryIconSize,
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             >
               <option value="sm">صغير (مكثف)</option>
               <option value="md">متوسط (متوازن)</option>
@@ -360,7 +428,9 @@ export function AdminSettingsView() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">العرض الافتراضي لصفحة الإعلانات</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              العرض الافتراضي لصفحة الإعلانات
+            </label>
             <select
               value={uiDisplay.defaultAdsView}
               onChange={(e) =>
@@ -369,7 +439,7 @@ export function AdminSettingsView() {
                   defaultAdsView: e.target.value as 'grid' | 'list',
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             >
               <option value="grid">عرض شبكي (بطاقات)</option>
               <option value="list">عرض قائمة (أفقي)</option>
@@ -377,7 +447,9 @@ export function AdminSettingsView() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">أعمدة التصنيفات على الهاتف</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              أعمدة التصنيفات على الهاتف
+            </label>
             <select
               value={uiDisplay.categoryMobileCols}
               onChange={(e) =>
@@ -386,7 +458,7 @@ export function AdminSettingsView() {
                   categoryMobileCols: Number(e.target.value) as 2 | 3 | 4,
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             >
               <option value={2}>عمودان في الصف (2)</option>
               <option value={3}>3 أعمدة في الصف (3)</option>
@@ -395,7 +467,9 @@ export function AdminSettingsView() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">أعمدة التصنيفات على الكمبيوتر</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              أعمدة التصنيفات على الكمبيوتر
+            </label>
             <select
               value={uiDisplay.categoryDesktopCols}
               onChange={(e) =>
@@ -404,7 +478,7 @@ export function AdminSettingsView() {
                   categoryDesktopCols: Number(e.target.value) as 4 | 6 | 8,
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             >
               <option value={4}>4 أعمدة</option>
               <option value={6}>6 أعمدة</option>
@@ -413,7 +487,9 @@ export function AdminSettingsView() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">عرض بطاقات الإعلانات على الهاتف</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              عرض بطاقات الإعلانات على الهاتف
+            </label>
             <select
               value={uiDisplay.adsMobileCols}
               onChange={(e) =>
@@ -422,7 +498,7 @@ export function AdminSettingsView() {
                   adsMobileCols: Number(e.target.value) as 1 | 2,
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             >
               <option value={2}>بطاقتان في الصف (شبكي)</option>
               <option value={1}>بطاقة واحدة عريضة</option>
@@ -430,7 +506,9 @@ export function AdminSettingsView() {
           </div>
 
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">أعمدة الإعلانات على الكمبيوتر</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              أعمدة الإعلانات على الكمبيوتر
+            </label>
             <select
               value={uiDisplay.adsDesktopCols}
               onChange={(e) =>
@@ -439,68 +517,25 @@ export function AdminSettingsView() {
                   adsDesktopCols: Number(e.target.value) as 3 | 4,
                 }))
               }
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             >
               <option value={3}>3 أعمدة</option>
               <option value={4}>4 أعمدة</option>
             </select>
           </div>
         </div>
-      </section>
+      </CollapsibleSection>
 
-      {/* Hero & Cities */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-        <h3 className="font-display text-base font-bold text-[#172554] border-b border-slate-100 pb-3">
-          نصوص القسم الرئيسي (Hero) والمدن
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">عنوان Hero</label>
-            <input
-              type="text"
-              value={settingsMap.hero_title || ''}
-              onChange={(e) => setField('hero_title', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">
-              عنوان دعوة المعلنين (CTA)
-            </label>
-            <input
-              type="text"
-              value={settingsMap.advertise_cta_title || ''}
-              onChange={(e) => setField('advertise_cta_title', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
-            />
-          </div>
-        </div>
-        <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">وصف Hero</label>
-          <textarea
-            rows={2}
-            value={settingsMap.hero_subtitle || ''}
-            onChange={(e) => setField('hero_subtitle', e.target.value)}
-            className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-bold text-slate-700 mb-1">وصف دعوة المعلنين</label>
-          <textarea
-            rows={2}
-            value={settingsMap.advertise_cta_subtitle || ''}
-            onChange={(e) => setField('advertise_cta_subtitle', e.target.value)}
-            className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
-          />
-        </div>
-        <ImageUploadField
-          label="صورة خلفية الصفحة الرئيسية (Hero Image)"
-          value={settingsMap.hero_image || ''}
-          onChange={(url) => setField('hero_image', url)}
-        />
+      {/* 4. Cities List */}
+      <CollapsibleSection
+        title="المدن والمناطق المتاحة"
+        subtitle="إدارة المدن التي تظهر في البحث والنماذج."
+        icon={MapPin}
+        defaultOpen={false}
+      >
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
-            قائمة المدن المتاحة (كل مدينة في سطر)
+            قائمة المدن المتاحة في البحث والنماذج (كل مدينة في سطر)
           </label>
           <textarea
             rows={4}
@@ -509,141 +544,15 @@ export function AdminSettingsView() {
             className="w-full p-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
           />
         </div>
-      </section>
+      </CollapsibleSection>
 
-      {/* What's New Section Config */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-        <h3 className="font-display text-base font-bold text-[#172554] border-b border-slate-100 pb-3">
-          إدارة قسم الجديد (أحدث الإضافات)
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="flex items-center">
-            <label className="inline-flex items-center gap-2 text-sm font-bold text-[#172554] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={whatsNew.visible}
-                onChange={(e) => setWhatsNew((p) => ({ ...p, visible: e.target.checked }))}
-              />
-              <span>إظهار قسم الجديد</span>
-            </label>
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">عدد العناصر</label>
-            <input
-              type="number"
-              min={1}
-              max={24}
-              value={whatsNew.limit}
-              onChange={(e) => setWhatsNew((p) => ({ ...p, limit: Number(e.target.value) || 6 }))}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm tabular-nums"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">ترتيب العناصر</label>
-            <select
-              value={whatsNew.sortBy}
-              onChange={(e) =>
-                setWhatsNew((p) => ({
-                  ...p,
-                  sortBy: e.target.value as 'newest' | 'most_viewed' | 'featured_first',
-                }))
-              }
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
-            >
-              <option value="newest">الأحدث إضافة</option>
-              <option value="featured_first">المميزة أولاً</option>
-              <option value="most_viewed">الأكثر مشاهدة</option>
-            </select>
-          </div>
-        </div>
-        <div>
-          <label className="block text-xs font-bold text-slate-700 mb-2">
-            أنواع المحتوى الظاهرة في قسم الجديد:
-          </label>
-          <div className="flex flex-wrap gap-3">
-            {(Object.entries(AD_TYPE_LABELS) as Array<[AdType, string]>).map(([k, lbl]) => (
-              <label key={k} className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={whatsNew.types.includes(k)}
-                  onChange={() => toggleWhatsNewType(k)}
-                />
-                <span>{lbl}</span>
-              </label>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Homepage Sections Order, Visibility & Titles */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4">
-        <h3 className="font-display text-base font-bold text-slate-900 border-b border-slate-100 pb-3">
-          ترتيب وإظهار وعناوين أقسام الصفحة الرئيسية
-        </h3>
-        <div className="space-y-2.5">
-          {homeSections.map((sec, idx) => (
-            <div
-              key={sec.key}
-              className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 p-3 rounded-xl border border-slate-200 bg-slate-50/70"
-            >
-              <div className="flex items-center justify-between sm:justify-start gap-2 shrink-0">
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => moveSection(idx, -1)}
-                    disabled={idx === 0}
-                    className="min-w-[36px] min-h-[36px] rounded-lg bg-white border border-slate-200 disabled:opacity-40 flex items-center justify-center"
-                    aria-label="تحريك لأعلى"
-                  >
-                    <ArrowUp className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => moveSection(idx, 1)}
-                    disabled={idx === homeSections.length - 1}
-                    className="min-w-[36px] min-h-[36px] rounded-lg bg-white border border-slate-200 disabled:opacity-40 flex items-center justify-center"
-                    aria-label="تحريك لأسفل"
-                  >
-                    <ArrowDown className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <span className="sm:hidden text-xs font-bold text-slate-900 truncate">{sec.label}</span>
-              </div>
-              <div className="hidden sm:block text-xs font-bold text-slate-900 w-44 shrink-0">
-                {sec.label}
-              </div>
-              <input
-                type="text"
-                value={sec.title}
-                onChange={(e) => {
-                  const next = [...homeSections];
-                  next[idx] = { ...next[idx], title: e.target.value };
-                  setHomeSections(next);
-                }}
-                className="flex-1 h-10 sm:h-9 px-3 rounded-lg border border-slate-200 bg-white text-sm sm:text-xs"
-              />
-              <label className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 shrink-0 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={sec.visible}
-                  onChange={(e) => {
-                    const next = [...homeSections];
-                    next[idx] = { ...next[idx], visible: e.target.checked };
-                    setHomeSections(next);
-                  }}
-                />
-                <span>ظاهر</span>
-              </label>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Contact, Footer & Social Links */}
-      <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
-        <h3 className="font-display text-base font-bold text-[#172554] border-b border-slate-100 pb-3">
-          بيانات التواصل والتذييل وروابط التواصل الاجتماعي
-        </h3>
+      {/* 5. Contact, Footer & Social Links */}
+      <CollapsibleSection
+        title="بيانات التواصل والتذييل وروابط التواصل الاجتماعي"
+        subtitle="أرقام الهاتف والواتساب والبريد والعنوان وروابط الشبكات الاجتماعية."
+        icon={Phone}
+        defaultOpen={false}
+      >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">رقم الهاتف</label>
@@ -651,7 +560,7 @@ export function AdminSettingsView() {
               type="text"
               value={settingsMap.contact_phone || ''}
               onChange={(e) => setField('contact_phone', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             />
           </div>
           <div>
@@ -662,7 +571,7 @@ export function AdminSettingsView() {
               type="text"
               value={settingsMap.contact_whatsapp || ''}
               onChange={(e) => setField('contact_whatsapp', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             />
           </div>
           <div>
@@ -671,7 +580,7 @@ export function AdminSettingsView() {
               type="email"
               value={settingsMap.contact_email || ''}
               onChange={(e) => setField('contact_email', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             />
           </div>
           <div>
@@ -680,18 +589,20 @@ export function AdminSettingsView() {
               type="text"
               value={settingsMap.contact_address || ''}
               onChange={(e) => setField('contact_address', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             />
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label className="block text-xs font-bold text-slate-700 mb-1">وصف التذييل (Footer)</label>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              وصف التذييل (Footer)
+            </label>
             <input
               type="text"
               value={settingsMap.footer_description || ''}
               onChange={(e) => setField('footer_description', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             />
           </div>
           <div>
@@ -700,7 +611,7 @@ export function AdminSettingsView() {
               type="text"
               value={settingsMap.copyright_text || ''}
               onChange={(e) => setField('copyright_text', e.target.value)}
-              className="w-full h-10 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+              className="w-full h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
             />
           </div>
         </div>
@@ -717,14 +628,17 @@ export function AdminSettingsView() {
                   { platform: '', url: 'https://', isActive: true, sortOrder: p.length + 1 },
                 ])
               }
-              className="inline-flex items-center gap-1 text-xs font-bold text-[#2563EB]"
+              className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-lg bg-[#F1F5F9] text-xs font-bold text-slate-900 hover:bg-slate-200"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>إضافة رابط</span>
             </button>
           </div>
           {socials.map((soc, idx) => (
-            <div key={idx} className="flex flex-col sm:flex-row gap-2 sm:items-center p-2.5 sm:p-0 rounded-xl bg-slate-50 sm:bg-transparent border sm:border-0 border-slate-200">
+            <div
+              key={idx}
+              className="flex flex-col sm:flex-row gap-2 sm:items-center p-2.5 sm:p-0 rounded-xl bg-slate-50 sm:bg-transparent border sm:border-0 border-slate-200"
+            >
               <input
                 type="text"
                 placeholder="المنصة (مثال: X)"
@@ -734,7 +648,7 @@ export function AdminSettingsView() {
                   next[idx] = { ...next[idx], platform: e.target.value };
                   setSocials(next);
                 }}
-                className="w-full sm:w-40 h-10 sm:h-9 px-3 rounded-lg border border-slate-200 bg-white sm:bg-slate-50 text-sm sm:text-xs"
+                className="w-full sm:w-40 h-11 px-3 rounded-lg border border-slate-200 bg-white sm:bg-slate-50 text-sm sm:text-xs"
               />
               <input
                 type="url"
@@ -745,10 +659,10 @@ export function AdminSettingsView() {
                   next[idx] = { ...next[idx], url: e.target.value };
                   setSocials(next);
                 }}
-                className="flex-1 w-full h-10 sm:h-9 px-3 rounded-lg border border-slate-200 bg-white sm:bg-slate-50 text-sm sm:text-xs"
+                className="flex-1 w-full h-11 px-3 rounded-lg border border-slate-200 bg-white sm:bg-slate-50 text-sm sm:text-xs"
               />
               <div className="flex items-center justify-between sm:justify-end gap-2">
-                <label className="inline-flex items-center gap-1.5 text-xs">
+                <label className="inline-flex items-center gap-1.5 text-xs min-h-[40px]">
                   <input
                     type="checkbox"
                     checked={soc.isActive}
@@ -764,7 +678,7 @@ export function AdminSettingsView() {
                   type="button"
                   onClick={() => setSocials((p) => p.filter((_, i) => i !== idx))}
                   aria-label="حذف الرابط"
-                  className="min-w-[38px] min-h-[38px] rounded-lg text-slate-400 hover:text-red-600 flex items-center justify-center"
+                  className="min-w-[44px] min-h-[44px] rounded-lg text-slate-400 hover:text-red-600 flex items-center justify-center"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -772,18 +686,22 @@ export function AdminSettingsView() {
             </div>
           ))}
         </div>
-      </section>
+      </CollapsibleSection>
 
-      <div className="flex justify-end">
+      <StickyActionBar
+        visible={isDirty}
+        aboveBottomNav
+        statusText="لديك تعديلات غير محفوظة في إعدادات المنصة"
+      >
         <button
           type="submit"
           disabled={saving}
           className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 min-h-[44px] rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold disabled:opacity-60"
         >
           <Save className="w-4 h-4" />
-          <span>{saving ? 'جاري الحفظ...' : 'حفظ جميع الإعدادات'}</span>
+          <span>{saving ? 'جاري الحفظ...' : 'حفظ الإعدادات'}</span>
         </button>
-      </div>
+      </StickyActionBar>
     </form>
   );
 }

@@ -1,4 +1,14 @@
-import { AdStatus, AdType, BannerPlacement, RequestStatus } from '../types/daleel.ts';
+import {
+  AdStatus,
+  AdType,
+  BannerPlacement,
+  CustomerStatus,
+  EditRequestStatus,
+  PaymentMethodType,
+  PaymentStatus,
+  PurchaseStatus,
+  RequestStatus,
+} from '../types/daleel.ts';
 
 export const AD_TYPE_LABELS: Record<AdType, string> = {
   job: 'وظيفة',
@@ -15,6 +25,10 @@ export const AD_STATUS_LABELS: Record<AdStatus, string> = {
   paused: 'متوقف مؤقتاً',
   expired: 'منتهي',
   archived: 'مؤرشف',
+  pending_review: 'قيد المراجعة',
+  rejected: 'مرفوض',
+  revision_requested: 'مطلوب تعديل',
+  suspended: 'معلق إدارياً',
 };
 
 export const REQUEST_STATUS_LABELS: Record<RequestStatus, string> = {
@@ -26,12 +40,62 @@ export const REQUEST_STATUS_LABELS: Record<RequestStatus, string> = {
   completed: 'مكتمل',
 };
 
+export const CUSTOMER_STATUS_LABELS: Record<CustomerStatus, string> = {
+  active: 'نشط',
+  suspended: 'موقوف مؤقتاً',
+  banned: 'محظور',
+};
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethodType, string> = {
+  bank_transfer: 'تحويل بنكي',
+  wallet: 'محفظة إلكترونية',
+  cash: 'دفع نقدي',
+  manual: 'تحويل / سداد يدوي',
+};
+
+export const PAYMENT_STATUS_LABELS: Record<PaymentStatus, string> = {
+  pending: 'بانتظار السداد / الإيصال',
+  under_review: 'قيد مراجعة الدفع',
+  approved: 'مؤكد ومدفوع',
+  rejected: 'مرفوض',
+  cancelled: 'ملغاة',
+  refunded: 'مسترد',
+};
+
+export const PURCHASE_STATUS_LABELS: Record<PurchaseStatus, string> = {
+  pending: 'بانتظار التفعيل',
+  active: 'نشطة',
+  expired: 'منتهية',
+  cancelled: 'ملغاة',
+  refunded: 'مستردة',
+};
+
+export const EDIT_REQUEST_STATUS_LABELS: Record<EditRequestStatus, string> = {
+  pending: 'قيد المراجعة',
+  approved: 'تمت الموافقة',
+  rejected: 'مرفوض',
+  clarification_needed: 'بحاجة لتوضيح',
+  completed: 'تم التنفيذ',
+};
+
 export const BANNER_PLACEMENT_LABELS: Record<BannerPlacement, string> = {
-  site_top: 'أعلى الموقع',
-  home_hero: 'الصفحة الرئيسية (رئيسي)',
+  site_top: 'أعلى الموقع (فوق شريط التنقل)',
+  home_hero: 'البنر أسفل نص (دليلك للإعلانات والفرص والخدمات)',
   home_between: 'بين أقسام الرئيسية',
   home_bottom: 'أسفل الصفحة الرئيسية',
   category_page: 'صفحات التصنيفات',
+  offers_page: 'صفحة العروض والخصومات',
+  popup: 'نافذة منبثقة (Pop-up)',
+};
+
+export const BANNER_SIZE_LABELS: Record<string, string> = {
+  default: 'افتراضي متجاوب',
+  compact: 'صغير مضغوط (شريط رفيع)',
+  medium: 'متوسط قياسي',
+  large: 'كبير عريض',
+  square: 'مربع متناسق',
+  portrait: 'طولي عمودي (رول/ستوري)',
+  custom: 'مقاسات مخصصة بالبكسل',
 };
 
 export const CURRENCY_OPTIONS = [

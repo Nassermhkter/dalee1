@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  ShieldCheck,
   LogIn,
   ArrowRight,
   UserCheck,
@@ -11,10 +10,12 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
+import { usePlatform } from '../../context/PlatformContext.tsx';
 import { Link } from '../../lib/router.tsx';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
 
 export function AdminGate({ children }: { children: React.ReactNode }) {
+  const { settings } = usePlatform();
   const {
     firebaseUser,
     adminUser,
@@ -68,21 +69,31 @@ export function AdminGate({ children }: { children: React.ReactNode }) {
     }
   };
 
+  const loginLogo =
+    settings.admin_login_logo ||
+    settings.main_logo ||
+    settings.mini_logo ||
+    '/assets/aistudio/1796372444639_3f618798.png';
+  const siteName = settings.site_name || 'منصة دليل | DALEEL';
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
       <SeoHead title="دخول لوحة الإدارة" />
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm max-w-md w-full p-5 sm:p-8 space-y-6">
         <div className="text-center space-y-3">
-          <div className="w-14 h-14 rounded-2xl bg-[#F1F5F9] border border-slate-200 text-slate-900 flex items-center justify-center mx-auto">
-            <ShieldCheck className="w-7 h-7" />
-          </div>
+          <img
+            src={loginLogo}
+            alt={siteName}
+            className="w-16 h-16 rounded-2xl object-contain mx-auto"
+            referrerPolicy="no-referrer"
+          />
 
           <div className="space-y-1.5">
             <h1 className="font-display text-2xl font-extrabold text-slate-900">
               دخول لوحة الإدارة
             </h1>
             <p className="text-xs sm:text-sm text-slate-500 leading-relaxed">
-              منصة دليل | DALEEL — مخصصة لمدراء المنصة المصرّح لهم فقط.
+              {siteName} — مخصصة لمدراء المنصة المصرّح لهم فقط.
             </p>
           </div>
         </div>

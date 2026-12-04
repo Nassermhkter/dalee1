@@ -6,28 +6,195 @@ import {
   banners,
   categories,
   offers,
+  packages,
   pages,
   settings,
   socialLinks,
 } from '../db/schema.ts';
+import { ensureMascotDefaults } from './mascot.ts';
 
 let seedPromise: Promise<void> | null = null;
 
-export const DEFAULT_HOME_SECTIONS = [
-  { key: 'hero', label: 'القسم الرئيسي والبحث', title: 'دليلك للإعلانات والفرص والخدمات', visible: true, order: 1 },
-  { key: 'categories', label: 'التصنيفات الرئيسية', title: 'استكشف التصنيفات', visible: true, order: 2 },
-  { key: 'banners_hero', label: 'البنرات الإعلانية الرئيسية', title: 'مساحات إعلانية مميزة', visible: true, order: 3 },
-  { key: 'featured', label: 'الإعلانات المميزة', title: 'إعلانات مميزة مختارة', visible: true, order: 4 },
-  { key: 'whats_new', label: 'قسم الجديد', title: 'أحدث الإضافات في دليل', visible: true, order: 5 },
-  { key: 'banners_between', label: 'البنرات الوسطى', title: 'شركاء دليل', visible: true, order: 6 },
-  { key: 'jobs', label: 'الوظائف وفرص العمل', title: 'الوظائف وفرص العمل', visible: true, order: 7 },
-  { key: 'stores', label: 'المتاجر والشركات', title: 'المتاجر والشركات', visible: true, order: 8 },
-  { key: 'products_services', label: 'المنتجات والخدمات', title: 'المنتجات والخدمات', visible: true, order: 9 },
-  { key: 'offers', label: 'العروض والخصومات', title: 'العروض والخصومات الحصرية', visible: true, order: 10 },
-  { key: 'stats', label: 'إحصائيات المنصة', title: 'منصة دليل بالأرقام', visible: true, order: 11 },
-  { key: 'cta', label: 'دعوة المعلنين للتواصل', title: 'أعلن معنا ووصل إعلانك لآلاف المهتمين', visible: true, order: 12 },
-  { key: 'banners_bottom', label: 'البنر السفلي', title: 'إعلانات مختارة', visible: true, order: 13 },
+export interface HomeSectionDefault {
+  key: string;
+  label: string;
+  title: string;
+  description?: string;
+  limit?: number;
+  visible: boolean;
+  order: number;
+}
+
+export const DEFAULT_HOME_SECTIONS: HomeSectionDefault[] = [
+  {
+    key: 'hero',
+    label: 'القسم الرئيسي والبحث',
+    title: 'دليلك للإعلانات والفرص والخدمات',
+    description: 'اكتشف أحدث الوظائف، العقارات، المنتجات، المتاجر، والخدمات الموثوقة في مكان واحد.',
+    visible: true,
+    order: 1,
+  },
+  {
+    key: 'categories',
+    label: 'التصنيفات السريعة',
+    title: 'التصنيفات السريعة',
+    description: 'تصفح الإعلانات والفرص حسب المجال والتخصص بسرعة وسهولة.',
+    limit: 8,
+    visible: true,
+    order: 2,
+  },
+  {
+    key: 'whats_new',
+    label: 'أحدث الإعلانات',
+    title: 'أحدث الإعلانات في دليل',
+    description: 'آخر الإعلانات والفرص المضافة والمحدثة باستمرار.',
+    limit: 6,
+    visible: true,
+    order: 3,
+  },
+  {
+    key: 'featured',
+    label: 'الإعلانات المميزة',
+    title: 'إعلانات مميزة مختارة',
+    description: 'إعلانات وعروض موثوقة تحظى بأولوية الظهور على المنصة.',
+    limit: 6,
+    visible: true,
+    order: 4,
+  },
+  {
+    key: 'offers',
+    label: 'العروض والخصومات',
+    title: 'العروض والخصومات الحصرية',
+    description: 'تخفيضات وصفقات محدودة المدة من المتاجر ومقدمي الخدمات.',
+    limit: 6,
+    visible: true,
+    order: 5,
+  },
+  {
+    key: 'jobs',
+    label: 'أحدث فرص العمل',
+    title: 'أحدث فرص العمل والوظائف',
+    description: 'فرص وظيفية جديدة في مختلف التخصصات والمدن.',
+    limit: 4,
+    visible: true,
+    order: 6,
+  },
+  {
+    key: 'real_estate_vehicles',
+    label: 'العقارات والمركبات',
+    title: 'أحدث العقارات والمركبات',
+    description: 'عقارات سكنية وتجارية وسيارات ومركبات معتمدة للبيع والإيجار.',
+    limit: 6,
+    visible: true,
+    order: 7,
+  },
+  {
+    key: 'banners_hero',
+    label: 'البنرات الترويجية الرئيسية',
+    title: 'بنرات وعروض ترويجية',
+    description: 'مساحات إعلانية مرئية وترويجية مختارة.',
+    visible: true,
+    order: 8,
+  },
+  {
+    key: 'banners_between',
+    label: 'البنرات الترويجية الإضافية',
+    title: 'شركاء دليل',
+    description: 'حملات ترويجية لشركاء المنصة.',
+    visible: true,
+    order: 9,
+  },
+  {
+    key: 'cta',
+    label: 'قسم أعلن معنا',
+    title: 'أعلن مع منصة دليل',
+    description: 'ارفع مبيعاتك ووصل إعلانك إلى آلاف الباحثين والمهتمين يومياً.',
+    visible: true,
+    order: 10,
+  },
+  {
+    key: 'about_daleel',
+    label: 'عن منصة دليل',
+    title: 'عن منصة دليل | DALEEL',
+    description: 'بوابة إعلانية عربية موثوقة تجمع الفرص والخدمات والمنتجات في مكان واحد.',
+    visible: true,
+    order: 11,
+  },
+  {
+    key: 'banners_bottom',
+    label: 'البنر الترويجي السفلي',
+    title: 'إعلانات مختارة',
+    description: 'مساحة ترويجية ختامية في الصفحة الرئيسية.',
+    visible: true,
+    order: 12,
+  },
+  {
+    key: 'stores',
+    label: 'المتاجر والشركات (اختياري)',
+    title: 'المتاجر والشركات',
+    description: 'دليل المتاجر والعلامات التجارية المعتمدة.',
+    limit: 4,
+    visible: false,
+    order: 13,
+  },
+  {
+    key: 'products_services',
+    label: 'المنتجات والخدمات (اختياري)',
+    title: 'المنتجات والخدمات',
+    description: 'مجموعة مختارة من المنتجات والخدمات اليومية.',
+    limit: 6,
+    visible: false,
+    order: 14,
+  },
+  {
+    key: 'stats',
+    label: 'إحصائيات المنصة (اختياري)',
+    title: 'منصة دليل بالأرقام',
+    description: 'مؤشرات النشاط والمحتوى المنشور في المنصة.',
+    visible: false,
+    order: 15,
+  },
 ];
+
+export function mergeHomeSectionsWithDefaults(stored: unknown): HomeSectionDefault[] {
+  const arr = Array.isArray(stored) ? stored : [];
+  const byKey = new Map<string, Partial<HomeSectionDefault>>();
+  for (const item of arr) {
+    if (item && typeof item === 'object' && typeof (item as any).key === 'string') {
+      byKey.set((item as any).key, item as Partial<HomeSectionDefault>);
+    }
+  }
+
+  // If this is an existing un-migrated layout lacking real_estate_vehicles / about_daleel,
+  // hydrate cleanly with the new default ordering while preserving custom titles/descriptions.
+  const hasNewStructure = byKey.has('real_estate_vehicles') && byKey.has('about_daleel');
+
+  const merged = DEFAULT_HOME_SECTIONS.map((def) => {
+    const existing = byKey.get(def.key);
+    if (!existing) return { ...def };
+    return {
+      key: def.key,
+      label: typeof existing.label === 'string' && existing.label.trim() ? existing.label : def.label,
+      title: typeof existing.title === 'string' && existing.title.trim() ? existing.title : def.title,
+      description:
+        typeof existing.description === 'string' ? existing.description : (def.description ?? ''),
+      limit:
+        typeof existing.limit === 'number' && existing.limit > 0 ? existing.limit : def.limit,
+      visible:
+        !hasNewStructure && def.key === 'categories'
+          ? true
+          : typeof existing.visible === 'boolean'
+          ? existing.visible
+          : def.visible,
+      order:
+        hasNewStructure && typeof existing.order === 'number'
+          ? existing.order
+          : def.order,
+    };
+  });
+
+  return merged.sort((a, b) => a.order - b.order).map((s, idx) => ({ ...s, order: idx + 1 }));
+}
 
 export const DEFAULT_WHATS_NEW_CONFIG = {
   visible: true,
@@ -45,6 +212,41 @@ export const DEFAULT_UI_DISPLAY_CONFIG = {
   adsMobileCols: 2,
   adsDesktopCols: 3,
   defaultAdsView: 'grid',
+};
+
+export const DEFAULT_HERO_BACKGROUND_PROFILE = {
+  mediaType: 'default' as const,
+  mediaUrl: '',
+  posterUrl: '',
+  opacity: 100,
+  overlayColor: '#0F172A',
+  overlayOpacity: 64,
+  blur: 0,
+  brightness: 100,
+  contrast: 100,
+  positionX: 50,
+  positionY: 50,
+  size: 'cover' as const,
+  animation: 'none' as const,
+  playbackSpeed: 1,
+  textTheme: 'auto' as const,
+  custom: {
+    mode: 'gradient' as const,
+    solidColor: '#0F172A',
+    gradientStart: '#0F172A',
+    gradientMiddle: '#1E293B',
+    gradientEnd: '#0B3B49',
+    useMiddleColor: true,
+    gradientAngle: 135,
+  },
+};
+
+export const DEFAULT_HERO_BACKGROUND_CONFIG = {
+  enabled: true,
+  useSeparateMobile: false,
+  desktop: { ...DEFAULT_HERO_BACKGROUND_PROFILE },
+  mobile: { ...DEFAULT_HERO_BACKGROUND_PROFILE },
+  updatedAt: null as string | null,
 };
 
 export const DEFAULT_CITIES = [
@@ -93,9 +295,9 @@ async function runInitialSeed(): Promise<void> {
       settingValue:
         'منصة إعلانية عربية متكاملة لاستعراض الإعلانات والمنتجات والمتاجر والوظائف والعقارات والعروض والخدمات الموثوقة.',
     },
-    { settingKey: 'main_logo', settingValue: '' },
-    { settingKey: 'mini_logo', settingValue: '' },
-    { settingKey: 'favicon_url', settingValue: '' },
+    { settingKey: 'main_logo', settingValue: '/assets/aistudio/1796372444639_3f618798.png' },
+    { settingKey: 'mini_logo', settingValue: '/assets/aistudio/1796372444639_3f618798.png' },
+    { settingKey: 'favicon_url', settingValue: '/assets/aistudio/1796372444639_3f618798.png' },
     { settingKey: 'og_image', settingValue: '/src/assets/images/hero_daleel_skyline_1796196264236.jpg' },
     { settingKey: 'color_navy', settingValue: '#0F172A' },
     { settingKey: 'color_primary', settingValue: '#1E293B' },
@@ -118,7 +320,11 @@ async function runInitialSeed(): Promise<void> {
       settingValue:
         'اكتشف أحدث الوظائف، العقارات، المنتجات، المتاجر، والخدمات الموثوقة في مكان واحد بواجهة عربية سريعة ومحدثة باستمرار.',
     },
+    { settingKey: 'hero_text_align', settingValue: 'right' },
+    { settingKey: 'hero_media_type', settingValue: 'image' },
     { settingKey: 'hero_image', settingValue: '/src/assets/images/hero_daleel_skyline_1796196264236.jpg' },
+    { settingKey: 'hero_video', settingValue: '' },
+    { settingKey: 'hero_allow_sound', settingValue: 'true' },
     { settingKey: 'advertise_cta_title', settingValue: 'هل ترغب في نشر إعلانك على منصة دليل؟' },
     {
       settingKey: 'advertise_cta_subtitle',
@@ -129,6 +335,7 @@ async function runInitialSeed(): Promise<void> {
     { settingKey: 'home_sections', settingValue: JSON.stringify(DEFAULT_HOME_SECTIONS) },
     { settingKey: 'whats_new_config', settingValue: JSON.stringify(DEFAULT_WHATS_NEW_CONFIG) },
     { settingKey: 'ui_display_config', settingValue: JSON.stringify(DEFAULT_UI_DISPLAY_CONFIG) },
+    { settingKey: 'hero_background_config', settingValue: JSON.stringify(DEFAULT_HERO_BACKGROUND_CONFIG) },
   ];
 
   for (const s of defaultSettings) {
@@ -566,11 +773,124 @@ export async function ensureAiDefaults(): Promise<void> {
   }
 }
 
+export const DEFAULT_PAYMENT_METHODS_CONFIG = {
+  bankTransferEnabled: true,
+  bankName: 'مصرف الراجحي / الكريمي',
+  accountName: 'منصة دليل للإعلانات والخدمات',
+  accountNumber: '0000-0000-0000',
+  iban: '',
+  walletEnabled: true,
+  walletProvider: 'محفظة جيب / ون كاش / STC Pay',
+  walletNumber: '779217474',
+  cashEnabled: false,
+  cashInstructions: '',
+  instructions:
+    'يرجى تحويل قيمة الباقة إلى أحد الحسابات المعتمدة أعلاه، ثم رفع صورة إيصال التحويل أو إدخال رقم المرجع ليتم اعتماد الباقة وإضافة رصيد الإعلانات إلى حسابك فوراً بعد المراجعة.',
+};
+
+export async function ensurePlatformFeatureDefaults(): Promise<void> {
+  const featureDefaults: Array<{ settingKey: string; settingValue: string }> = [
+    { settingKey: 'hero_text_align', settingValue: 'right' },
+    { settingKey: 'hero_media_type', settingValue: 'image' },
+    { settingKey: 'hero_video', settingValue: '' },
+    { settingKey: 'hero_allow_sound', settingValue: 'true' },
+    { settingKey: 'admin_login_logo', settingValue: '/assets/aistudio/1796372444639_3f618798.png' },
+    { settingKey: 'app_splash_logo', settingValue: '/assets/aistudio/1796372444639_3f618798.png' },
+    { settingKey: 'app_icon_url', settingValue: '/assets/aistudio/1796372444639_3f618798.png' },
+    { settingKey: 'app_splash_enabled', settingValue: 'true' },
+    { settingKey: 'app_splash_title', settingValue: '' },
+    { settingKey: 'app_splash_subtitle', settingValue: '' },
+    { settingKey: 'app_splash_bg', settingValue: '#FFFFFF' },
+    { settingKey: 'notifications_customer_sound', settingValue: 'true' },
+    { settingKey: 'notifications_admin_sound', settingValue: 'true' },
+    { settingKey: 'notifications_auto_on_ad', settingValue: 'true' },
+    { settingKey: 'notifications_auto_on_offer', settingValue: 'true' },
+    { settingKey: 'notifications_sound_tone', settingValue: 'chime' },
+    { settingKey: 'hero_background_config', settingValue: JSON.stringify(DEFAULT_HERO_BACKGROUND_CONFIG) },
+    { settingKey: 'payment_methods_config', settingValue: JSON.stringify(DEFAULT_PAYMENT_METHODS_CONFIG) },
+  ];
+
+  for (const s of featureDefaults) {
+    await db
+      .insert(settings)
+      .values(s)
+      .onConflictDoNothing({ target: settings.settingKey });
+  }
+
+  const [{ value: pkgCount }] = await db.select({ value: count() }).from(packages);
+  if (pkgCount === 0) {
+    await db.insert(packages).values([
+      {
+        name: 'الباقة الأساسية',
+        description: 'مناسبة للأفراد والمعلنين الجدد لنشر إعلاناتهم بسهولة.',
+        price: '50',
+        promoPrice: null,
+        currency: 'ر.س',
+        adCredits: 5,
+        validityDays: 30,
+        features: [
+          'نشر حتى 5 إعلانات خلال 30 يوماً',
+          'إتاحة تعديل الإعلان حتى مرتين ذاتياً',
+          'مراجعة واعتماد سريع من الإدارة',
+          'ظهور في نتائج البحث والتصنيفات',
+        ],
+        additionalBenefits: 'تفعيل رصيد الإعلانات فور تأكيد الدفع',
+        badge: 'بداية ذكية',
+        sortOrder: 1,
+        isActive: true,
+        isArchived: false,
+      },
+      {
+        name: 'الباقة القياسية',
+        description: 'الخيار الأكثر طلباً لأصحاب الأعمال والمتاجر النشطة.',
+        price: '90',
+        promoPrice: '79',
+        currency: 'ر.س',
+        adCredits: 10,
+        validityDays: 60,
+        features: [
+          'نشر حتى 10 إعلانات خلال 60 يوماً',
+          'أولوية في مراجعة الإعلانات وتفعيلها',
+          'إتاحة تعديلين ذاتيين + تعديل نهائي عبر الإدارة',
+          'تقارير مشاهدات وإحصائيات لكل إعلان',
+        ],
+        additionalBenefits: 'خصم ترويجي محدود المدة',
+        badge: 'الأكثر طلباً',
+        sortOrder: 2,
+        isActive: true,
+        isArchived: false,
+      },
+      {
+        name: 'الباقة الاحترافية',
+        description: 'مصممة للشركات والجهات ذات الحملات الإعلانية المتواصلة.',
+        price: '160',
+        promoPrice: null,
+        currency: 'ر.س',
+        adCredits: 20,
+        validityDays: 90,
+        features: [
+          'نشر حتى 20 إعلاناً خلال 90 يوماً',
+          'أولوية قصوى في مراجعة وتحديث الإعلانات',
+          'لوحة تحكم كاملة للرصيد والمدفوعات والتعديلات',
+          'دعم مباشر لطلبات التعديل الإضافية',
+        ],
+        additionalBenefits: 'أفضل قيمة لسعر الإعلان الواحد',
+        badge: 'أفضل قيمة',
+        sortOrder: 3,
+        isActive: true,
+        isArchived: false,
+      },
+    ]);
+  }
+}
+
 export async function ensureInitialData(): Promise<void> {
   if (!seedPromise) {
     seedPromise = (async () => {
       await runInitialSeed();
       await ensureAiDefaults();
+      await ensurePlatformFeatureDefaults();
+      await ensureMascotDefaults();
     })().catch((err) => {
       seedPromise = null;
       throw err;

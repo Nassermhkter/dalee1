@@ -1,12 +1,32 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Trash2, ArrowUpLeft, ArrowRight, CheckCircle2, MailOpen, Mail } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Trash2,
+  ArrowUpLeft,
+  ArrowRight,
+  CheckCircle2,
+  MailOpen,
+  Mail,
+  MessageCircle,
+  Star,
+  Inbox,
+  Search,
+} from 'lucide-react';
 import { AdRequestItem, ContactMessageItem, RequestStatus } from '../../types/daleel.ts';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../context/ToastContext.tsx';
+import { useUnsavedChangesWarning } from '../../hooks/useUnsavedChangesWarning.ts';
 import { adminFetch } from '../../lib/adminApi.ts';
-import { formatArabicDateTime, REQUEST_STATUS_LABELS } from '../../lib/format.ts';
+import { buildWhatsappUrl, formatArabicDateTime, REQUEST_STATUS_LABELS } from '../../lib/format.ts';
+import { AdminPageHeader, EmptyState, LoadingState } from '../../components/admin/ui/index.ts';
+import type { AdminNavIntent } from './AdminPanel.tsx';
 
-export function AdminRequestsView({ onConvertedToAd }: { onConvertedToAd: () => void }) {
+export function AdminRequestsView({
+  navIntent,
+  onConvertedToAd,
+}: {
+  navIntent?: AdminNavIntent | null;
+  onConvertedToAd: () => void;
+}) {
   const { getFreshToken } = useAuth();
   const { showToast, confirm } = useToast();
 
@@ -15,6 +35,19 @@ export function AdminRequestsView({ onConvertedToAd }: { onConvertedToAd: () => 
   const [selected, setSelected] = useState<AdRequestItem | null>(null);
   const [notes, setNotes] = useState('');
   const [status, setStatus] = useState<RequestStatus>('new');
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const isSelectedDirty = Boolean(
+    selected && (status !== selected.status || notes !== (selected.adminNotes || ''))
+  );
+  const { confirmDiscardIfDirty } = useUnsavedChangesWarning(isSelectedDirty);
+
+  useEffect(() => {
+    if (navIntent?.statusFilter) {
+      setStatusFilter(navIntent.statusFilter);
+    }
+  }, [navIntent?.nonce, navIntent?.statusFilter]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -32,10 +65,35 @@ export function AdminRequestsView({ onConvertedToAd }: { onConvertedToAd: () => 
     load();
   }, [load]);
 
-  const openItem = (r: AdRequestItem) => {
+  const filteredRequests = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return requests.filter((r) => {
+      if (statusFilter !== 'all' && r.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        r.customerName.toLowerCase().includes(q) ||
+        r.phone.toLowerCase().includes(q) ||
+        r.advertisementType.toLowerCase().includes(q) ||
+        (r.city || '').toLowerCase().includes(q) ||
+        String(r.id).includes(q)
+      );
+    });
+  }, [requests, statusFilter, searchQuery]);
+
+  const openItem = async (r: AdRequestItem) => {
+    if (selected && selected.id !== r.id) {
+      const ok = await confirmDiscardIfDirty();
+      if (!ok) return;
+    }
     setSelected(r);
     setNotes(r.adminNotes || '');
     setStatus(r.status);
+  };
+
+  const closeSelected = async () => {
+    const ok = await confirmDiscardIfDirty();
+    if (!ok) return;
+    setSelected(null);
   };
 
   const handleSaveUpdate = async () => {
@@ -99,28 +157,57 @@ export function AdminRequestsView({ onConvertedToAd }: { onConvertedToAd: () => 
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-lg sm:text-xl font-extrabold text-slate-900">
-          طلبات نشر الإعلانات (أعلن معنا)
-        </h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          مراجعة طلبات العملاء، تحديث حالات المتابعة، إضافة ملاحظات داخلية، وتحويل الطلبات المعتمدة إلى إعلانات.
-        </p>
+      <AdminPageHeader
+        title="طلبات نشر الإعلانات (أعلن معنا)"
+        description="مراجعة طلبات العملاء، تحديث حالات المتابعة، إضافة ملاحظات داخلية، وتحويل الطلبات المعتمدة إلى إعلانات."
+      />
+
+      {/* Search & Status Filter Bar */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="ابحث باسم العميل، الهاتف، المدينة أو رقم الطلب..."
+              className="w-full h-11 pr-9 pl-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+            />
+          </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            aria-label="تصفية حسب حالة الطلب"
+            className="w-full sm:w-52 h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-bold text-slate-800"
+          >
+            <option value="all">كل الحالات ({requests.length})</option>
+            {Object.entries(REQUEST_STATUS_LABELS).map(([k, lbl]) => (
+              <option key={k} value={k}>
+                {lbl} ({requests.filter((r) => r.status === k).length})
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         <div
-          className={`lg:col-span-7 bg-white rounded-2xl border border-slate-200 overflow-hidden ${
+          className={`lg:col-span-7 ${
             selected ? 'hidden lg:block' : 'block'
           }`}
         >
           {loading ? (
-            <div className="p-8 text-center text-sm text-slate-500">جاري التحميل...</div>
-          ) : requests.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">لا توجد طلبات واردة حالياً.</div>
+            <LoadingState rows={5} />
+          ) : filteredRequests.length === 0 ? (
+            <EmptyState
+              icon={Inbox}
+              title="لا توجد طلبات مطابقة"
+              description="لا توجد طلبات واردة تطابق معايير البحث أو التصفية الحالية."
+            />
           ) : (
-            <div className="divide-y divide-slate-100">
-              {requests.map((r) => (
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden divide-y divide-slate-100">
+              {filteredRequests.map((r) => (
                 <div
                   key={r.id}
                   onClick={() => openItem(r)}
@@ -169,8 +256,8 @@ export function AdminRequestsView({ onConvertedToAd }: { onConvertedToAd: () => 
             <div className="space-y-4">
               <button
                 type="button"
-                onClick={() => setSelected(null)}
-                className="lg:hidden inline-flex items-center gap-1.5 px-3 min-h-[38px] rounded-xl bg-[#F1F5F9] text-slate-800 text-xs font-bold"
+                onClick={closeSelected}
+                className="lg:hidden inline-flex items-center gap-1.5 px-3 min-h-[44px] rounded-xl bg-[#F1F5F9] text-slate-800 text-xs font-bold"
               >
                 <ArrowRight className="w-4 h-4" />
                 <span>العودة لقائمة الطلبات</span>
@@ -184,7 +271,7 @@ export function AdminRequestsView({ onConvertedToAd }: { onConvertedToAd: () => 
                   type="button"
                   onClick={() => handleDelete(selected)}
                   aria-label="حذف الطلب"
-                  className="min-w-[40px] min-h-[40px] rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center shrink-0"
+                  className="min-w-[44px] min-h-[44px] rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center shrink-0"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -196,10 +283,60 @@ export function AdminRequestsView({ onConvertedToAd }: { onConvertedToAd: () => 
                     {selected.phone}
                   </a>
                 </div>
+                {selected.whatsapp && (
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-slate-800">الواتساب:</span>{' '}
+                    <a
+                      href={buildWhatsappUrl(selected.whatsapp) || '#'}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-emerald-700 font-bold underline"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      <span dir="ltr">{selected.whatsapp}</span>
+                    </a>
+                  </div>
+                )}
+                {selected.email && (
+                  <div>
+                    <span className="font-bold text-slate-800">البريد:</span>{' '}
+                    <a href={`mailto:${selected.email}`} dir="ltr" className="underline">
+                      {selected.email}
+                    </a>
+                  </div>
+                )}
                 <div>
                   <span className="font-bold text-slate-800">النوع المطلوب:</span>{' '}
                   {selected.advertisementType}
                 </div>
+                {selected.categoryName && (
+                  <div>
+                    <span className="font-bold text-slate-800">التصنيف المقترح:</span>{' '}
+                    {selected.categoryName}
+                  </div>
+                )}
+                {selected.city && (
+                  <div>
+                    <span className="font-bold text-slate-800">المدينة:</span> {selected.city}
+                  </div>
+                )}
+                {selected.packageName && (
+                  <div>
+                    <span className="font-bold text-slate-800">الباقة:</span> {selected.packageName}
+                  </div>
+                )}
+                {selected.durationDays && (
+                  <div>
+                    <span className="font-bold text-slate-800">المدة المقترحة:</span>{' '}
+                    <span className="tabular-nums">{selected.durationDays} يوم</span>
+                  </div>
+                )}
+                {selected.isFeatured && (
+                  <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 font-bold">
+                    <Star className="w-3 h-3 fill-amber-500 text-amber-500" />
+                    <span>طلب تمييز الإعلان</span>
+                  </div>
+                )}
                 <div>
                   <span className="font-bold text-slate-800">وسيلة التواصل المفضلة:</span>{' '}
                   {selected.preferredContact === 'whatsapp'
@@ -209,6 +346,18 @@ export function AdminRequestsView({ onConvertedToAd }: { onConvertedToAd: () => 
                     : 'بريد إلكتروني'}
                 </div>
               </div>
+
+              {selected.imageUrl && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                  <div className="text-[11px] font-bold text-slate-700 mb-1.5">الصورة المرفقة:</div>
+                  <img
+                    src={selected.imageUrl}
+                    alt={`صورة طلب ${selected.customerName}`}
+                    className="h-32 w-auto rounded-lg border border-slate-200 object-cover bg-white"
+                  />
+                </div>
+              )}
+
               <div className="rounded-xl bg-slate-50 border border-slate-200 p-3.5 text-xs text-slate-700 leading-relaxed whitespace-pre-line">
                 {selected.requestDescription}
               </div>
@@ -270,6 +419,8 @@ export function AdminMessagesView() {
   const { showToast, confirm } = useToast();
   const [messages, setMessages] = useState<ContactMessageItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [readFilter, setReadFilter] = useState<'all' | 'unread' | 'read'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -289,6 +440,22 @@ export function AdminMessagesView() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const filteredMessages = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return messages.filter((m) => {
+      if (readFilter === 'unread' && m.isRead) return false;
+      if (readFilter === 'read' && !m.isRead) return false;
+      if (!q) return true;
+      return (
+        m.subject.toLowerCase().includes(q) ||
+        m.name.toLowerCase().includes(q) ||
+        (m.phone || '').toLowerCase().includes(q) ||
+        (m.email || '').toLowerCase().includes(q) ||
+        m.message.toLowerCase().includes(q)
+      );
+    });
+  }, [messages, readFilter, searchQuery]);
 
   const toggleRead = async (m: ContactMessageItem) => {
     try {
@@ -321,20 +488,45 @@ export function AdminMessagesView() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="font-display text-xl font-extrabold text-[#172554]">رسائل تواصل معنا</h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          استعراض الرسائل والاستفسارات المرسلة من صفحة تواصل معنا.
-        </p>
+      <AdminPageHeader
+        title="رسائل تواصل معنا"
+        description="استعراض الرسائل والاستفسارات المرسلة من صفحة تواصل معنا."
+      />
+
+      <div className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 flex flex-col sm:flex-row gap-2.5">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="ابحث بالموضوع أو اسم المرسل أو نص الرسالة..."
+            className="w-full h-11 pr-9 pl-3 rounded-xl border border-slate-200 bg-slate-50 text-sm"
+          />
+        </div>
+        <select
+          value={readFilter}
+          onChange={(e) => setReadFilter(e.target.value as 'all' | 'unread' | 'read')}
+          aria-label="تصفية الرسائل"
+          className="w-full sm:w-48 h-11 px-3 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-bold text-slate-800"
+        >
+          <option value="all">الكل ({messages.length})</option>
+          <option value="unread">غير مقروءة ({messages.filter((m) => !m.isRead).length})</option>
+          <option value="read">مقروءة ({messages.filter((m) => m.isRead).length})</option>
+        </select>
       </div>
 
-      <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
-        {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">جاري التحميل...</div>
-        ) : messages.length === 0 ? (
-          <div className="p-10 text-center text-sm text-slate-500">لا توجد رسائل واردة.</div>
-        ) : (
-          messages.map((m) => (
+      {loading ? (
+        <LoadingState rows={5} />
+      ) : filteredMessages.length === 0 ? (
+        <EmptyState
+          icon={Mail}
+          title="لا توجد رسائل مطابقة"
+          description="لا توجد رسائل واردة في هذا التصنيف حالياً."
+        />
+      ) : (
+        <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100 overflow-hidden">
+          {filteredMessages.map((m) => (
             <div key={m.id} className={`p-4 sm:p-5 space-y-2 ${!m.isRead ? 'bg-slate-50/90' : ''}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
@@ -349,7 +541,8 @@ export function AdminMessagesView() {
                     type="button"
                     onClick={() => toggleRead(m)}
                     title={m.isRead ? 'تحديد كغير مقروءة' : 'تحديد كمقروءة'}
-                    className="min-w-[40px] min-h-[40px] rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center"
+                    aria-label={m.isRead ? 'تحديد كغير مقروءة' : 'تحديد كمقروءة'}
+                    className="min-w-[44px] min-h-[44px] rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center"
                   >
                     {m.isRead ? <MailOpen className="w-4 h-4" /> : <Mail className="w-4 h-4" />}
                   </button>
@@ -357,7 +550,7 @@ export function AdminMessagesView() {
                     type="button"
                     onClick={() => handleDelete(m)}
                     aria-label="حذف الرسالة"
-                    className="min-w-[40px] min-h-[40px] rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center"
+                    className="min-w-[44px] min-h-[44px] rounded-xl text-slate-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -367,9 +560,9 @@ export function AdminMessagesView() {
                 {m.message}
               </p>
             </div>
-          ))
-        )}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

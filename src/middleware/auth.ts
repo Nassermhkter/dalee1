@@ -4,7 +4,7 @@ import type { DecodedIdToken } from 'firebase-admin/auth';
 import { eq, sql } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
-import { administrators } from '../db/schema.ts';
+import { administrators, customers } from '../db/schema.ts';
 
 export interface AdminRecord {
   id: number;
@@ -15,6 +15,20 @@ export interface AdminRecord {
   isActive: boolean;
 }
 
+export interface CustomerRecord {
+  id: number;
+  fullName: string;
+  phone: string;
+  whatsapp: string | null;
+  city: string | null;
+  email: string;
+  status: string;
+  suspensionReason: string | null;
+  emailVerified: boolean;
+  lastLoginAt: Date | null;
+  createdAt: Date;
+}
+
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
   customAdminId?: number;
@@ -22,11 +36,20 @@ export interface AuthRequest extends Request {
   adminUser?: AdminRecord;
 }
 
+export interface CustomerAuthRequest extends Request {
+  customerUser?: CustomerRecord;
+  customerToken?: string;
+}
+
 // Ephemeral fallback secret per server lifecycle when ADMIN_SESSION_SECRET env is not set
 const IN_MEMORY_SESSION_SECRET = crypto.randomBytes(32).toString('hex');
 
 function getSessionSecret(): string {
   return process.env.ADMIN_SESSION_SECRET || IN_MEMORY_SESSION_SECRET;
+}
+
+export function hashSha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
 }
 
 export function hashPasswordScrypt(password: string): string {
@@ -61,12 +84,14 @@ interface CustomTokenPayload {
   sub: number;
   email: string;
   exp: number;
+  typ?: string;
 }
 
 export function createCustomAdminToken(adminId: number, email: string): string {
   const payload: CustomTokenPayload = {
     sub: adminId,
     email,
+    typ: 'admin',
     exp: Date.now() + 12 * 60 * 60 * 1000, // 12 hours
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -96,7 +121,8 @@ export function verifyCustomAdminToken(token: string): CustomTokenPayload | null
     if (
       typeof decoded.sub !== 'number' ||
       typeof decoded.email !== 'string' ||
-      typeof decoded.exp !== 'number'
+      typeof decoded.exp !== 'number' ||
+      decoded.typ === 'customer'
     ) {
       return null;
     }
@@ -107,7 +133,221 @@ export function verifyCustomAdminToken(token: string): CustomTokenPayload | null
   }
 }
 
+export function createCustomerToken(customerId: number, email: string): string {
+  const payload: CustomTokenPayload = {
+    sub: customerId,
+    email,
+    typ: 'customer',
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000, // 7 days
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`cust:${payloadB64}`)
+    .digest('base64url');
+  return `c1.${payloadB64}.${sigB64}`;
+}
+
+export function verifyCustomerToken(token: string): CustomTokenPayload | null {
+  if (!token.startsWith('c1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', getSessionSecret())
+    .update(`cust:${payloadB64}`)
+    .digest('base64url');
+
+  if (!timingSafeStringEqual(sigB64, expectedSig)) return null;
+
+  try {
+    const decoded = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as CustomTokenPayload;
+    if (
+      typeof decoded.sub !== 'number' ||
+      typeof decoded.email !== 'string' ||
+      typeof decoded.exp !== 'number' ||
+      decoded.typ !== 'customer'
+    ) {
+      return null;
+    }
+    if (decoded.exp < Date.now()) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+const CUSTOMER_COOKIE_NAME = 'daleel_cust_sess';
+
+function parseCookieValue(req: Request, name: string): string | null {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  const items = raw.split(';');
+  for (const item of items) {
+    const idx = item.indexOf('=');
+    if (idx === -1) continue;
+    const key = item.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(item.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const proto = req.headers['x-forwarded-proto'];
+  if (typeof proto === 'string' && proto.split(',')[0].trim() === 'https') return true;
+  return false;
+}
+
+export function setCustomerSessionCookie(req: Request, res: Response, token: string): void {
+  const maxAge = 7 * 24 * 60 * 60;
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${CUSTOMER_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/api/customer',
+    `Max-Age=${maxAge}`,
+    'HttpOnly',
+    https ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (https) {
+    parts.push('Secure', 'Partitioned');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+export function clearCustomerSessionCookie(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${CUSTOMER_COOKIE_NAME}=`,
+    'Path=/api/customer',
+    'Max-Age=0',
+    'HttpOnly',
+    https ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (https) {
+    parts.push('Secure', 'Partitioned');
+  }
+  res.append('Set-Cookie', parts.join('; '));
+}
+
+export async function findCustomerById(customerId: number): Promise<CustomerRecord | null> {
+  const rows = await db
+    .select({
+      id: customers.id,
+      fullName: customers.fullName,
+      phone: customers.phone,
+      whatsapp: customers.whatsapp,
+      city: customers.city,
+      email: customers.email,
+      status: customers.status,
+      suspensionReason: customers.suspensionReason,
+      emailVerified: customers.emailVerified,
+      lastLoginAt: customers.lastLoginAt,
+      createdAt: customers.createdAt,
+    })
+    .from(customers)
+    .where(eq(customers.id, customerId))
+    .limit(1);
+
+  return rows[0] ?? null;
+}
+
+function passesCookieCsrfCheck(req: Request): boolean {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return true;
+  if (req.headers['x-daleel-csrf'] === '1') return true;
+  const host = (req.headers.host || '').split(':')[0];
+  const origin = req.headers.origin || req.headers.referer;
+  if (!origin || !host) return false;
+  try {
+    const parsed = new URL(origin);
+    return parsed.hostname === host;
+  } catch {
+    return false;
+  }
+}
+
+export const requireCustomerAuth = async (
+  req: CustomerAuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  try {
+    const authHeader = req.headers.authorization;
+    let token: string | null = null;
+    let fromCookie = false;
+
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      token = authHeader.slice('Bearer '.length).trim();
+    } else {
+      const cookieVal = parseCookieValue(req, CUSTOMER_COOKIE_NAME);
+      if (cookieVal) {
+        token = cookieVal;
+        fromCookie = true;
+      }
+    }
+
+    if (!token) {
+      return res.status(401).json({ error: 'يرجى تسجيل الدخول بحساب العميل أولاً' });
+    }
+
+    if (fromCookie && !passesCookieCsrfCheck(req)) {
+      return res.status(403).json({ error: 'طلب غير موثوق المصدر' });
+    }
+
+    const payload = verifyCustomerToken(token);
+    if (!payload) {
+      return res.status(401).json({ error: 'انتهت جلسة العميل أو الرمز غير صالح' });
+    }
+
+    const customer = await findCustomerById(payload.sub);
+    if (!customer) {
+      return res.status(401).json({ error: 'الحساب غير موجود' });
+    }
+
+    if (customer.status === 'banned') {
+      clearCustomerSessionCookie(req, res);
+      return res.status(403).json({
+        error: customer.suspensionReason
+          ? `تم حظر هذا الحساب: ${customer.suspensionReason}`
+          : 'تم حظر هذا الحساب من استخدام المنصة',
+      });
+    }
+
+    req.customerUser = customer;
+    req.customerToken = token;
+    next();
+  } catch (error) {
+    console.error('Customer auth error:', error);
+    return res.status(500).json({ error: 'تعذر التحقق من جلسة العميل' });
+  }
+};
+
+export const requireActiveCustomer = (
+  req: CustomerAuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  if (!req.customerUser) {
+    return res.status(401).json({ error: 'يجب تسجيل الدخول أولاً' });
+  }
+  if (req.customerUser.status !== 'active') {
+    return res.status(403).json({
+      error: req.customerUser.suspensionReason
+        ? `حسابك موقوف مؤقتاً: ${req.customerUser.suspensionReason}`
+        : 'حسابك موقوف مؤقتاً ولا يمكنك تنفيذ هذه العملية حالياً',
+    });
+  }
+  next();
+};
+
 async function resolveTokenOnRequest(req: AuthRequest, token: string): Promise<boolean> {
+  if (token.startsWith('c1.')) {
+    return false;
+  }
   if (token.startsWith('v1.')) {
     const payload = verifyCustomAdminToken(token);
     if (!payload) return false;

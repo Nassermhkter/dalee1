@@ -12,9 +12,11 @@ import {
 } from 'lucide-react';
 import { usePlatform } from '../../context/PlatformContext.tsx';
 import { useAssistant } from '../../context/AssistantContext.tsx';
+import { useMascot } from '../../context/MascotContext.tsx';
 import { Link } from '../../lib/router.tsx';
 import { AD_TYPE_LABELS, formatPrice } from '../../lib/format.ts';
 import { SafeImage } from './SafeImage.tsx';
+import { DaleelMascot } from './DaleelMascot.tsx';
 
 function renderFormattedText(text: string): React.ReactNode {
   return text.split(/(\*\*[^*]+\*\*)/g).map((part, idx) => {
@@ -40,10 +42,18 @@ export function DaleelAssistantWidget() {
     sendMessage,
     clearMessages,
   } = useAssistant();
+  const { settings: mascotSettings, activeExpression, activeMessage } = useMascot();
 
   const [input, setInput] = useState('');
+  const [bubbleDismissed, setBubbleDismissed] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const prevMsgCountRef = useRef(0);
+
+  useEffect(() => {
+    if (activeMessage) {
+      setBubbleDismissed(false);
+    }
+  }, [activeMessage, activeExpression.identifier]);
 
   useEffect(() => {
     if (isOpen && (messages.length > prevMsgCountRef.current || isLoading)) {
@@ -76,20 +86,98 @@ export function DaleelAssistantWidget() {
     }
   }
 
+  const showFloatingButton =
+    mascotSettings.floatingButtonEnabled &&
+    (mascotSettings.mobileVisibility || mascotSettings.desktopVisibility);
+
+  const visibilityClass =
+    !mascotSettings.mobileVisibility && mascotSettings.desktopVisibility
+      ? 'hidden md:inline-flex'
+      : mascotSettings.mobileVisibility && !mascotSettings.desktopVisibility
+      ? 'inline-flex md:hidden'
+      : 'inline-flex';
+
+  const positionClass =
+    mascotSettings.buttonPosition === 'bottom_right'
+      ? 'bottom-[calc(76px+env(safe-area-inset-bottom))] right-3 md:bottom-6 md:right-6'
+      : 'bottom-[calc(76px+env(safe-area-inset-bottom))] left-3 md:bottom-6 md:left-6';
+
+  const panelPositionClass =
+    mascotSettings.buttonPosition === 'bottom_right'
+      ? 'inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-6 md:right-6'
+      : 'inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-6 md:left-6';
+
+  const bubbleAlignClass =
+    mascotSettings.buttonPosition === 'bottom_right'
+      ? 'bottom-[calc(132px+env(safe-area-inset-bottom))] right-3 md:bottom-[86px] md:right-6'
+      : 'bottom-[calc(132px+env(safe-area-inset-bottom))] left-3 md:bottom-[86px] md:left-6';
+
+  const mascotButtonSize =
+    mascotSettings.mascotSize === 'lg'
+      ? 'w-11 h-11 sm:w-12 sm:h-12'
+      : mascotSettings.mascotSize === 'sm'
+      ? 'w-7 h-7 sm:w-8 sm:h-8'
+      : 'w-9 h-9 sm:w-10 sm:h-10';
+
   return (
     <>
-      {/* Floating Trigger Button */}
-      {!isOpen && (
+      {/* Optional unobtrusive active emotion message bubble above floating button */}
+      {!isOpen &&
+        showFloatingButton &&
+        mascotSettings.enabled &&
+        activeMessage &&
+        !bubbleDismissed && (
+          <div
+            className={`fixed ${bubbleAlignClass} z-40 max-w-[260px] bg-white text-slate-900 border border-slate-200 rounded-2xl px-3 py-2 shadow-lg text-xs font-semibold leading-relaxed flex items-start gap-2 ${
+              !mascotSettings.mobileVisibility ? 'hidden md:flex' : !mascotSettings.desktopVisibility ? 'flex md:hidden' : 'flex'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setIsOpen(true)}
+              className="text-right flex-1 hover:text-slate-700"
+            >
+              {activeMessage}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBubbleDismissed(true)}
+              aria-label="إغلاق الرسالة"
+              className="text-slate-400 hover:text-slate-700 p-0.5 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+      {/* Existing Floating Trigger Button — Mascot replaces Sparkles icon cleanly */}
+      {!isOpen && showFloatingButton && (
         <button
           type="button"
           onClick={() => setIsOpen(true)}
           aria-label={`فتح المساعد الذكي ${aiAssistant.name}`}
-          className="fixed bottom-20 left-4 md:bottom-6 md:left-6 z-40 inline-flex items-center gap-2.5 px-4 py-3 min-h-[46px] rounded-2xl bg-slate-900 hover:bg-slate-800 text-white shadow-lg border border-slate-700/60 transition-all hover:-translate-y-0.5 active:scale-95"
+          className={`fixed ${positionClass} z-40 ${visibilityClass} items-center gap-2 ps-2.5 pe-3.5 py-1.5 sm:ps-3 sm:pe-4 sm:py-2 min-h-[44px] rounded-full sm:rounded-2xl bg-slate-900/95 hover:bg-slate-800 backdrop-blur-sm text-white shadow-lg border border-slate-700/60 transition-all hover:-translate-y-0.5 active:scale-95`}
         >
-          <span className="w-7 h-7 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-            <Sparkles className="w-4 h-4 text-white" />
+          {mascotSettings.enabled ? (
+            <span
+              className={`${mascotButtonSize} rounded-full sm:rounded-xl bg-white/10 flex items-center justify-center shrink-0 overflow-visible`}
+            >
+              <DaleelMascot
+                expression={activeExpression}
+                animationEnabled={mascotSettings.animationEnabled}
+                animationSpeed={mascotSettings.animationSpeed}
+                size={mascotSettings.mascotSize === 'lg' ? 'md' : mascotSettings.mascotSize === 'sm' ? 'xs' : 'sm'}
+                decorative
+              />
+            </span>
+          ) : (
+            <span className="w-7 h-7 rounded-full sm:rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <Sparkles className="w-4 h-4 text-white" />
+            </span>
+          )}
+          <span className="text-xs sm:text-sm font-bold whitespace-nowrap">
+            اسأل {aiAssistant.name}
           </span>
-          <span className="text-sm font-bold whitespace-nowrap">اسأل {aiAssistant.name}</span>
         </button>
       )}
 
@@ -98,20 +186,32 @@ export function DaleelAssistantWidget() {
         <div
           role="dialog"
           aria-label={`المساعد الذكي ${aiAssistant.name}`}
-          className="fixed inset-x-3 bottom-20 md:inset-x-auto md:bottom-6 md:left-6 md:w-[400px] z-50 bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[75vh] md:max-h-[560px] overflow-hidden"
+          className={`fixed ${panelPositionClass} md:w-[400px] z-50 bg-white rounded-3xl border border-slate-200 shadow-2xl flex flex-col max-h-[72vh] md:max-h-[560px] overflow-hidden`}
         >
           {/* Header */}
           <div className="bg-[#F1F5F9] border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-2xl bg-slate-900 text-white flex items-center justify-center shrink-0">
-                <Bot className="w-5 h-5" />
-              </div>
+              {mascotSettings.enabled ? (
+                <div className="w-10 h-10 rounded-2xl bg-slate-900/95 flex items-center justify-center shrink-0 p-0.5 shadow-2xs">
+                  <DaleelMascot
+                    expression={activeExpression}
+                    animationEnabled={mascotSettings.animationEnabled}
+                    animationSpeed={mascotSettings.animationSpeed}
+                    size="sm"
+                    decorative
+                  />
+                </div>
+              ) : (
+                <div className="w-9 h-9 rounded-2xl bg-slate-900 text-white flex items-center justify-center shrink-0">
+                  <Bot className="w-5 h-5" />
+                </div>
+              )}
               <div className="min-w-0">
                 <div className="font-display text-sm font-extrabold text-slate-900 truncate">
                   المساعد {aiAssistant.name}
                 </div>
                 <div className="text-[11px] text-slate-500 truncate">
-                  مساعدك الذكي لكل ما يخص المنصة وإعلاناتها
+                  {activeMessage || 'مساعدك الذكي لكل ما يخص المنصة وإعلاناتها'}
                 </div>
               </div>
             </div>

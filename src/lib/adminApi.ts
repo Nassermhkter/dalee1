@@ -47,3 +47,21 @@ export async function uploadAdminVideo(
   });
   return res.url;
 }
+
+export async function uploadAdminAnimatedMedia(
+  file: File,
+  getFreshToken: () => Promise<string | null>
+): Promise<string> {
+  const formData = new FormData();
+  formData.append('image', file);
+  const res = await adminFetch<{ url: string }>(
+    '/api/admin/upload?preserveAnimated=1',
+    getFreshToken,
+    {
+      method: 'POST',
+      body: formData,
+    }
+  );
+  return res.url;
+}
+

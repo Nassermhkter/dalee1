@@ -5,6 +5,13 @@ import { useAuth } from '../../context/AuthContext.tsx';
 import { useToast } from '../../context/ToastContext.tsx';
 import { adminFetch } from '../../lib/adminApi.ts';
 import { formatArabicDateTime } from '../../lib/format.ts';
+import {
+  AdminPageHeader,
+  CollapsibleSection,
+  EmptyState,
+  LoadingState,
+  ResponsiveDataTable,
+} from '../../components/admin/ui/index.ts';
 
 interface AuditItem {
   id: number;
@@ -106,26 +113,19 @@ export function AdminTeamAndLogsView() {
   };
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h2 className="font-display text-xl font-extrabold text-[#172554]">
-          المدراء وسجل التدقيق (Audit Log)
-        </h2>
-        <p className="text-xs text-slate-500 mt-0.5">
-          إدارة حسابات مدراء المنصة المصرّح لهم، تحديث كلمة المرور، ومراقبة سجل العمليات الإدارية.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <AdminPageHeader
+        title="المشرفون وسجل التدقيق (Audit Log)"
+        description="إدارة حسابات مدراء المنصة المصرّح لهم، تحديث كلمة المرور، ومراقبة سجل العمليات الإدارية."
+      />
 
-      {/* Add Admin */}
-      <form
-        onSubmit={handleAddAdmin}
-        className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4"
+      <CollapsibleSection
+        title="تخويل مدير جديد"
+        subtitle="منح صلاحيات الإدارة أو التحرير لحساب جديد."
+        icon={UserPlus}
+        defaultOpen={false}
       >
-        <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-          <UserPlus className="w-4 h-4 text-slate-700" />
-          <span>تخويل مدير جديد</span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+        <form onSubmit={handleAddAdmin} className="grid grid-cols-1 sm:grid-cols-5 gap-3">
           <input
             type="text"
             required
@@ -161,23 +161,20 @@ export function AdminTeamAndLogsView() {
           <button
             type="submit"
             disabled={submitting}
-            className="h-11 px-4 rounded-xl bg-slate-900 text-white text-xs font-bold"
+            className="min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
           >
             {submitting ? 'جاري الإضافة...' : 'إضافة مدير'}
           </button>
-        </div>
-      </form>
+        </form>
+      </CollapsibleSection>
 
-      {/* Change Current Admin Password */}
-      <form
-        onSubmit={handleChangePassword}
-        className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4"
+      <CollapsibleSection
+        title="تغيير كلمة المرور لحسابك الحالي"
+        subtitle="تحديث كلمة المرور الخاصة بجلسة الدخول الحالية."
+        icon={KeyRound}
+        defaultOpen={false}
       >
-        <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
-          <KeyRound className="w-4 h-4 text-slate-700" />
-          <span>تغيير كلمة المرور لحسابك الحالي</span>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <form onSubmit={handleChangePassword} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <input
             type="password"
             placeholder="كلمة المرور الحالية"
@@ -197,147 +194,142 @@ export function AdminTeamAndLogsView() {
           <button
             type="submit"
             disabled={changingPass}
-            className="h-11 px-4 rounded-xl bg-slate-900 text-white text-xs font-bold"
+            className="min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold"
           >
             {changingPass ? 'جاري التحديث...' : 'تحديث كلمة المرور'}
           </button>
-        </div>
-      </form>
+        </form>
+      </CollapsibleSection>
 
       {/* Admins Table / Cards */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex items-center gap-2 text-sm font-bold text-slate-900">
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 text-sm font-bold text-slate-900 px-1">
           <Shield className="w-4 h-4 text-slate-700" />
-          <span>حسابات الإدارة المسجلة</span>
+          <span>حسابات الإدارة المسجلة ({admins.length})</span>
         </div>
+
         {loading ? (
-          <div className="p-6 text-sm text-slate-500">جاري التحميل...</div>
+          <LoadingState rows={3} />
+        ) : admins.length === 0 ? (
+          <EmptyState icon={Shield} title="لا توجد حسابات إدارية مسجلة" />
         ) : (
-          <>
-            <div className="md:hidden divide-y divide-slate-100">
-              {admins.map((a) => (
-                <div key={a.id} className="p-4 flex items-center justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="font-bold text-sm text-slate-900 truncate">{a.fullName}</div>
-                    <div className="text-[11px] text-slate-500 truncate">{a.email}</div>
-                    <div className="text-[11px] flex items-center gap-2 text-slate-500">
-                      <span>
-                        {a.role === 'super_admin' ? 'مدير عام' : a.role === 'editor' ? 'محرر' : 'مدير'}
-                      </span>
-                      <span>·</span>
-                      <span className={a.isActive ? 'text-emerald-700 font-bold' : 'text-red-600'}>
-                        {a.isActive ? 'نشط' : 'معطل'}
-                      </span>
-                    </div>
+          <ResponsiveDataTable
+            items={admins}
+            keyExtractor={(a) => a.id}
+            headers={[
+              { key: 'name', label: 'الاسم' },
+              { key: 'email', label: 'البريد الإلكتروني' },
+              { key: 'role', label: 'الدور' },
+              { key: 'status', label: 'الحالة' },
+              { key: 'action', label: 'إجراء' },
+            ]}
+            renderMobileCard={(a) => (
+              <div className="p-4 flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="font-bold text-sm text-slate-900 truncate">{a.fullName}</div>
+                  <div className="text-[11px] text-slate-500 truncate">{a.email}</div>
+                  <div className="text-[11px] flex items-center gap-2 text-slate-500">
+                    <span>
+                      {a.role === 'super_admin' ? 'مدير عام' : a.role === 'editor' ? 'محرر' : 'مدير'}
+                    </span>
+                    <span>·</span>
+                    <span className={a.isActive ? 'text-emerald-700 font-bold' : 'text-red-600'}>
+                      {a.isActive ? 'نشط' : 'معطل'}
+                    </span>
                   </div>
+                </div>
+                {a.id !== adminUser?.id ? (
+                  <button
+                    type="button"
+                    onClick={() => toggleActive(a)}
+                    className="px-4 min-h-[44px] rounded-xl bg-[#F1F5F9] text-xs font-bold text-slate-900 shrink-0"
+                  >
+                    {a.isActive ? 'تعطيل' : 'تفعيل'}
+                  </button>
+                ) : (
+                  <span className="text-[11px] text-slate-400 shrink-0">الحساب الحالي</span>
+                )}
+              </div>
+            )}
+            renderDesktopRow={(a) => (
+              <tr className="hover:bg-slate-50/70">
+                <td className="py-3 px-4 font-bold text-slate-900">{a.fullName}</td>
+                <td className="py-3 px-4 text-slate-600">{a.email}</td>
+                <td className="py-3 px-4">
+                  {a.role === 'super_admin' ? 'مدير عام' : a.role === 'editor' ? 'محرر' : 'مدير'}
+                </td>
+                <td className="py-3 px-4">
+                  <span className={a.isActive ? 'text-emerald-700 font-bold' : 'text-red-600'}>
+                    {a.isActive ? 'نشط' : 'معطل'}
+                  </span>
+                </td>
+                <td className="py-3 px-4">
                   {a.id !== adminUser?.id ? (
                     <button
                       type="button"
                       onClick={() => toggleActive(a)}
-                      className="px-3 min-h-[38px] rounded-xl bg-[#F1F5F9] text-xs font-bold text-slate-900 shrink-0"
+                      className="text-xs font-bold text-slate-900 hover:underline min-h-[36px] px-2"
                     >
                       {a.isActive ? 'تعطيل' : 'تفعيل'}
                     </button>
                   ) : (
-                    <span className="text-[11px] text-slate-400 shrink-0">الحساب الحالي</span>
+                    <span className="text-[11px] text-slate-400">الحساب الحالي</span>
                   )}
-                </div>
-              ))}
-            </div>
-
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-right text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                  <tr>
-                    <th className="py-3 px-4 font-bold">الاسم</th>
-                    <th className="py-3 px-4 font-bold">البريد الإلكتروني</th>
-                    <th className="py-3 px-4 font-bold">الدور</th>
-                    <th className="py-3 px-4 font-bold">الحالة</th>
-                    <th className="py-3 px-4 font-bold">إجراء</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {admins.map((a) => (
-                    <tr key={a.id}>
-                      <td className="py-3 px-4 font-bold text-slate-900">{a.fullName}</td>
-                      <td className="py-3 px-4 text-slate-600">{a.email}</td>
-                      <td className="py-3 px-4">
-                        {a.role === 'super_admin' ? 'مدير عام' : a.role === 'editor' ? 'محرر' : 'مدير'}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className={a.isActive ? 'text-emerald-700 font-bold' : 'text-red-600'}>
-                          {a.isActive ? 'نشط' : 'معطل'}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4">
-                        {a.id !== adminUser?.id ? (
-                          <button
-                            type="button"
-                            onClick={() => toggleActive(a)}
-                            className="text-xs font-bold text-slate-900 hover:underline"
-                          >
-                            {a.isActive ? 'تعطيل' : 'تفعيل'}
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-slate-400">الحساب الحالي</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
+                </td>
+              </tr>
+            )}
+          />
         )}
       </div>
 
       {/* Audit Logs */}
-      <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-        <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex items-center gap-2 text-sm font-bold text-slate-900">
+      <div className="space-y-3">
+        <div className="flex items-center gap-2 text-sm font-bold text-slate-900 px-1">
           <History className="w-4 h-4 text-slate-700" />
-          <span>سجل التدقيق الأمني والإداري</span>
+          <span>سجل التدقيق الأمني والإداري ({logs.length})</span>
         </div>
-        <div className="md:hidden divide-y divide-slate-100 max-h-96 overflow-y-auto">
-          {logs.map((l) => (
-            <div key={l.id} className="p-3.5 space-y-1 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-slate-900">{l.action}</span>
-                <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
-                  {formatArabicDateTime(l.createdAt)}
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-500 truncate">
-                {l.entityType} {l.entityId ? `#${l.entityId}` : ''} · {l.adminEmail}
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="hidden md:block overflow-x-auto max-h-96">
-          <table className="w-full text-right text-xs">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
-              <tr>
-                <th className="py-3 px-4 font-bold">العملية</th>
-                <th className="py-3 px-4 font-bold">الكيان</th>
-                <th className="py-3 px-4 font-bold">المنفذ</th>
-                <th className="py-3 px-4 font-bold">التوقيت</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {logs.map((l) => (
-                <tr key={l.id}>
-                  <td className="py-2.5 px-4 font-bold text-slate-900">{l.action}</td>
-                  <td className="py-2.5 px-4 text-slate-600">
-                    {l.entityType} {l.entityId ? `#${l.entityId}` : ''}
-                  </td>
-                  <td className="py-2.5 px-4 text-slate-500">{l.adminEmail}</td>
-                  <td className="py-2.5 px-4 text-slate-400 tabular-nums">
+
+        {loading ? (
+          <LoadingState rows={4} />
+        ) : logs.length === 0 ? (
+          <EmptyState icon={History} title="لا توجد عمليات مسجلة في سجل التدقيق" />
+        ) : (
+          <ResponsiveDataTable
+            items={logs}
+            keyExtractor={(l) => l.id}
+            headers={[
+              { key: 'action', label: 'العملية' },
+              { key: 'entity', label: 'الكيان' },
+              { key: 'admin', label: 'المنفذ' },
+              { key: 'time', label: 'التوقيت' },
+            ]}
+            renderMobileCard={(l) => (
+              <div className="p-3.5 space-y-1 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-900">{l.action}</span>
+                  <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
                     {formatArabicDateTime(l.createdAt)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-500 truncate">
+                  {l.entityType} {l.entityId ? `#${l.entityId}` : ''} · {l.adminEmail}
+                </div>
+              </div>
+            )}
+            renderDesktopRow={(l) => (
+              <tr className="hover:bg-slate-50/70">
+                <td className="py-2.5 px-4 font-bold text-slate-900">{l.action}</td>
+                <td className="py-2.5 px-4 text-slate-600">
+                  {l.entityType} {l.entityId ? `#${l.entityId}` : ''}
+                </td>
+                <td className="py-2.5 px-4 text-slate-500">{l.adminEmail}</td>
+                <td className="py-2.5 px-4 text-slate-400 tabular-nums">
+                  {formatArabicDateTime(l.createdAt)}
+                </td>
+              </tr>
+            )}
+          />
+        )}
       </div>
     </div>
   );
