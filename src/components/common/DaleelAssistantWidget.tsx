@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Send,
-  Sparkles,
   X,
   Trash2,
   MapPin,
@@ -90,95 +89,74 @@ export function DaleelAssistantWidget() {
     mascotSettings.floatingButtonEnabled &&
     (mascotSettings.mobileVisibility || mascotSettings.desktopVisibility);
 
-  const visibilityClass =
+  const visibilityFlexClass =
     !mascotSettings.mobileVisibility && mascotSettings.desktopVisibility
-      ? 'hidden md:inline-flex'
+      ? 'hidden md:flex'
       : mascotSettings.mobileVisibility && !mascotSettings.desktopVisibility
-      ? 'inline-flex md:hidden'
-      : 'inline-flex';
+      ? 'flex md:hidden'
+      : 'flex';
 
-  const positionClass =
-    mascotSettings.buttonPosition === 'bottom_right'
-      ? 'bottom-[calc(76px+env(safe-area-inset-bottom))] right-3 md:bottom-6 md:right-6'
-      : 'bottom-[calc(76px+env(safe-area-inset-bottom))] left-3 md:bottom-6 md:left-6';
+  const isBottomRight = mascotSettings.buttonPosition === 'bottom_right';
 
-  const panelPositionClass =
-    mascotSettings.buttonPosition === 'bottom_right'
-      ? 'inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-6 md:right-6'
-      : 'inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-6 md:left-6';
+  const positionClass = isBottomRight
+    ? 'bottom-[calc(76px+env(safe-area-inset-bottom))] right-3 md:bottom-[calc(24px+env(safe-area-inset-bottom))] md:right-6 items-end'
+    : 'bottom-[calc(76px+env(safe-area-inset-bottom))] left-3 md:bottom-[calc(24px+env(safe-area-inset-bottom))] md:left-6 items-start';
 
-  const bubbleAlignClass =
-    mascotSettings.buttonPosition === 'bottom_right'
-      ? 'bottom-[calc(132px+env(safe-area-inset-bottom))] right-3 md:bottom-[86px] md:right-6'
-      : 'bottom-[calc(132px+env(safe-area-inset-bottom))] left-3 md:bottom-[86px] md:left-6';
+  const panelPositionClass = isBottomRight
+    ? 'inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-6 md:right-6'
+    : 'inset-x-3 bottom-[calc(76px+env(safe-area-inset-bottom))] md:inset-x-auto md:bottom-6 md:left-6';
 
-  const mascotButtonSize =
+  const floatingMascotSizeClass =
     mascotSettings.mascotSize === 'lg'
-      ? 'w-11 h-11 sm:w-12 sm:h-12'
+      ? 'w-[84px] h-[84px] md:w-[100px] md:h-[100px]'
       : mascotSettings.mascotSize === 'sm'
-      ? 'w-7 h-7 sm:w-8 sm:h-8'
-      : 'w-9 h-9 sm:w-10 sm:h-10';
+      ? 'w-16 h-16 md:w-20 md:h-20'
+      : 'w-[74px] h-[74px] md:w-[88px] md:h-[88px]';
 
   return (
     <>
-      {/* Optional unobtrusive active emotion message bubble above floating button */}
-      {!isOpen &&
-        showFloatingButton &&
-        mascotSettings.enabled &&
-        activeMessage &&
-        !bubbleDismissed && (
-          <div
-            className={`fixed ${bubbleAlignClass} z-40 max-w-[260px] bg-white text-slate-900 border border-slate-200 rounded-2xl px-3 py-2 shadow-lg text-xs font-semibold leading-relaxed flex items-start gap-2 ${
-              !mascotSettings.mobileVisibility ? 'hidden md:flex' : !mascotSettings.desktopVisibility ? 'flex md:hidden' : 'flex'
-            }`}
-          >
-            <button
-              type="button"
-              onClick={() => setIsOpen(true)}
-              className="text-right flex-1 hover:text-slate-700"
-            >
-              {activeMessage}
-            </button>
-            <button
-              type="button"
-              onClick={() => setBubbleDismissed(true)}
-              aria-label="إغلاق الرسالة"
-              className="text-slate-400 hover:text-slate-700 p-0.5 shrink-0"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        )}
-
-      {/* Existing Floating Trigger Button — Mascot replaces Sparkles icon cleanly */}
+      {/* Independent Floating DALEEL Robot Mascot Trigger (No Pill, No Card, No Visible Label) */}
       {!isOpen && showFloatingButton && (
-        <button
-          type="button"
-          onClick={() => setIsOpen(true)}
-          aria-label={`فتح المساعد الذكي ${aiAssistant.name}`}
-          className={`fixed ${positionClass} z-40 ${visibilityClass} items-center gap-2 ps-2.5 pe-3.5 py-1.5 sm:ps-3 sm:pe-4 sm:py-2 min-h-[44px] rounded-full sm:rounded-2xl bg-slate-900/95 hover:bg-slate-800 backdrop-blur-sm text-white shadow-lg border border-slate-700/60 transition-all hover:-translate-y-0.5 active:scale-95`}
+        <div
+          className={`fixed ${positionClass} z-40 ${visibilityFlexClass} flex-col gap-2 pointer-events-none`}
         >
-          {mascotSettings.enabled ? (
-            <span
-              className={`${mascotButtonSize} rounded-full sm:rounded-xl bg-white/10 flex items-center justify-center shrink-0 overflow-visible`}
-            >
-              <DaleelMascot
-                expression={activeExpression}
-                animationEnabled={mascotSettings.animationEnabled}
-                animationSpeed={mascotSettings.animationSpeed}
-                size={mascotSettings.mascotSize === 'lg' ? 'md' : mascotSettings.mascotSize === 'sm' ? 'xs' : 'sm'}
-                decorative
-              />
-            </span>
-          ) : (
-            <span className="w-7 h-7 rounded-full sm:rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4 text-white" />
-            </span>
+          {mascotSettings.enabled && activeMessage && !bubbleDismissed && (
+            <div className="pointer-events-auto max-w-[260px] bg-white text-slate-900 border border-slate-200 rounded-2xl px-3 py-2 shadow-lg text-xs font-semibold leading-relaxed flex items-start gap-2">
+              <button
+                type="button"
+                onClick={() => setIsOpen(true)}
+                className="text-right flex-1 hover:text-slate-700 focus:outline-none focus-visible:underline"
+              >
+                {activeMessage}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBubbleDismissed(true)}
+                aria-label="إغلاق الرسالة"
+                className="text-slate-400 hover:text-slate-700 p-0.5 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
-          <span className="text-xs sm:text-sm font-bold whitespace-nowrap">
-            اسأل {aiAssistant.name}
-          </span>
-        </button>
+
+          <button
+            type="button"
+            onClick={() => setIsOpen(true)}
+            aria-label={`فتح المساعد الذكي ${aiAssistant.name}`}
+            className="pointer-events-auto relative inline-flex items-center justify-center p-0 m-0 bg-transparent border-0 shadow-none appearance-none cursor-pointer overflow-visible transition-transform duration-200 hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-slate-900 focus-visible:ring-offset-2 focus-visible:ring-offset-transparent rounded-2xl"
+          >
+            <span className="sr-only">اسأل {aiAssistant.name}</span>
+            <DaleelMascot
+              expression={mascotSettings.enabled ? activeExpression : null}
+              animationEnabled={mascotSettings.enabled && mascotSettings.animationEnabled}
+              animationSpeed={mascotSettings.animationSpeed}
+              size="custom"
+              className={floatingMascotSizeClass}
+              decorative
+            />
+          </button>
+        </div>
       )}
 
       {/* Assistant Chat Panel */}

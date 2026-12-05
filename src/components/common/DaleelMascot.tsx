@@ -5,7 +5,7 @@ interface DaleelMascotProps {
   expression?: MascotExpressionItem | null;
   imagePath?: string;
   alt?: string;
-  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
+  size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'custom';
   animationEnabled?: boolean;
   animationSpeed?: MascotAnimationSpeed;
   className?: string;
@@ -18,12 +18,13 @@ const SIZE_CLASSES: Record<NonNullable<DaleelMascotProps['size']>, string> = {
   md: 'w-11 h-11',
   lg: 'w-14 h-14',
   xl: 'w-20 h-20',
+  custom: '',
 };
 
 const SPEED_DURATIONS: Record<MascotAnimationSpeed, string> = {
-  slow: '3.6s',
-  normal: '2.4s',
-  fast: '1.5s',
+  slow: '4.4s',
+  normal: '3.2s',
+  fast: '2.2s',
 };
 
 function getAnimationClass(identifier?: string): string {
@@ -76,13 +77,13 @@ export function DaleelMascot({
 
   const animClass = animationEnabled ? getAnimationClass(expression?.identifier) : '';
   const durStyle = animationEnabled
-    ? ({ '--mascot-dur': SPEED_DURATIONS[animationSpeed] || '2.4s' } as React.CSSProperties)
+    ? ({ '--mascot-dur': SPEED_DURATIONS[animationSpeed] || '3.2s' } as React.CSSProperties)
     : undefined;
 
   return (
     <div
       style={durStyle}
-      className={`relative inline-flex items-center justify-center shrink-0 select-none ${SIZE_CLASSES[size]} ${animClass} ${className}`}
+      className={`relative inline-flex items-center justify-center shrink-0 select-none bg-transparent ${SIZE_CLASSES[size]} ${animClass} ${className}`}
     >
       <img
         src={src}
@@ -96,7 +97,7 @@ export function DaleelMascot({
             setSrc('/mascots/daleel_neutral.png');
           }
         }}
-        className={`w-full h-full object-contain drop-shadow-[0_3px_6px_rgba(15,23,42,0.22)] transition-[opacity,transform] duration-200 ${
+        className={`w-full h-full object-contain drop-shadow-[0_4px_10px_rgba(15,23,42,0.22)] transition-[opacity,transform] duration-200 ${
           transitioning ? 'opacity-65 scale-90' : 'opacity-100 scale-100'
         }`}
       />
