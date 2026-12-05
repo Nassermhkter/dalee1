@@ -11,6 +11,7 @@ import {
   UiDisplayConfig,
   WhatsNewConfig,
 } from '../types/daleel.ts';
+import { apiFetchJson } from '../lib/http.ts';
 
 interface PublicPageLink {
   id: number;
@@ -256,9 +257,11 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         lastFetchRef.current = Date.now();
-        const res = await fetch('/api/public/bootstrap', { cache: 'no-store' });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'تعذر تحميل إعدادات المنصة');
+        const data = await apiFetchJson<any>(
+          '/api/public/bootstrap',
+          { cache: 'no-store' },
+          'تعذر تحميل إعدادات المنصة'
+        );
 
         if (data.serverNow) {
           const srv = new Date(data.serverNow).getTime();

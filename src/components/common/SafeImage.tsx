@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ImageOff } from 'lucide-react';
+import { resolveApiUrl } from '../../lib/http.ts';
 
 export function SafeImage({
   src,
@@ -31,9 +32,11 @@ export function SafeImage({
     );
   }
 
+  const resolvedSrc = src.startsWith('/api/') ? resolveApiUrl(src) : src;
+
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       loading="lazy"

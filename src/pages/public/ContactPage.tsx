@@ -4,6 +4,7 @@ import { usePlatform } from '../../context/PlatformContext.tsx';
 import { useToast } from '../../context/ToastContext.tsx';
 import { buildWhatsappUrl, safeExternalHref } from '../../lib/format.ts';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
+import { apiFetchJson } from '../../lib/http.ts';
 
 export function ContactPage() {
   const { settings, socialLinks } = usePlatform();
@@ -26,13 +27,15 @@ export function ContactPage() {
     e.preventDefault();
     setSubmitting(true);
     try {
-      const res = await fetch('/api/public/contact', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, phone, subject, message }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'تعذر إرسال الرسالة');
+      const json = await apiFetchJson<any>(
+        '/api/public/contact',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, email, phone, subject, message }),
+        },
+        'تعذر إرسال الرسالة'
+      );
       setSent(true);
       setName('');
       setEmail('');

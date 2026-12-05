@@ -5,6 +5,7 @@ import { usePlatform } from '../../context/PlatformContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useRouter } from '../../lib/router.tsx';
 import { adminFetch } from '../../lib/adminApi.ts';
+import { parseJsonResponse, resolveApiUrl } from '../../lib/http.ts';
 import { formatArabicDateTime, safeExternalHref } from '../../lib/format.ts';
 import {
   initSoundUnlockListener,
@@ -111,10 +112,10 @@ export function NotificationBell({
           (n) => n.recipientType === 'admin' || n.recipientType === 'all'
         );
       } else {
-        const res = await fetch('/api/public/notifications', { cache: 'no-store' });
+        const res = await fetch(resolveApiUrl('/api/public/notifications'), { cache: 'no-store' });
         if (!res.ok) return;
-        const json = await res.json();
-        list = Array.isArray(json.items) ? json.items : [];
+        const json = await parseJsonResponse<any>(res).catch(() => null);
+        list = Array.isArray(json?.items) ? json.items : [];
       }
 
       setItems(list);

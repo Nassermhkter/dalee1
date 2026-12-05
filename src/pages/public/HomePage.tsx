@@ -20,6 +20,7 @@ import { CategoryVisual } from '../../components/common/CategoryIcon.tsx';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
 import { HeroBackgroundLayer, useHeroAppearance } from '../../components/common/HeroBackgroundLayer.tsx';
 import { buildWhatsappUrl, formatPrice } from '../../lib/format.ts';
+import { apiFetchJson } from '../../lib/http.ts';
 
 interface HomePayload {
   featuredAds: Advertisement[];
@@ -94,9 +95,11 @@ export function HomePage() {
         if (!active) return;
         try {
           lastLoadedAt = Date.now();
-          const res = await fetch('/api/public/home', { cache: 'no-store' });
-          const json = await res.json();
-          if (!res.ok) throw new Error(json.error || 'تعذر تحميل البيانات');
+          const json = await apiFetchJson<HomePayload>(
+            '/api/public/home',
+            { cache: 'no-store' },
+            'تعذر تحميل البيانات'
+          );
           if (active) {
             setData(json);
             setError(null);

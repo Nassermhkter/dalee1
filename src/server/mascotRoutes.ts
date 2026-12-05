@@ -1,6 +1,4 @@
 import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
 import type { Express, Request, Response } from 'express';
 import { eq, sql } from 'drizzle-orm';
 import multer from 'multer';
@@ -26,8 +24,6 @@ import {
   recordMascotEventLog,
   sanitizeSvgMarkup,
 } from './mascot.ts';
-
-const MEDIA_STORAGE_DIR = path.resolve(process.cwd(), 'storage', 'media');
 
 const mascotAssetUpload = multer({
   storage: multer.memoryStorage(),
@@ -326,21 +322,28 @@ export function registerMascotRoutes(app: Express): void {
           });
         }
 
-        // Preserve animated GIF / animated WebP when appropriate
+        // Preserve animated GIF / animated WebP in PostgreSQL mediaFiles
         if (metadata.format === 'gif' || (metadata.format === 'webp' && (metadata.pages ?? 1) > 1)) {
           const ext = metadata.format === 'gif' ? 'gif' : 'webp';
           const mimeType = ext === 'gif' ? 'image/gif' : 'image/webp';
           const filename = `${crypto.randomUUID()}.${ext}`;
-          const targetPath = path.resolve(MEDIA_STORAGE_DIR, filename);
-          await fs.promises.mkdir(MEDIA_STORAGE_DIR, { recursive: true });
-          await fs.promises.writeFile(targetPath, req.file.buffer);
-          const url = `/api/media/stream/${filename}`;
+          const [storedAnimated] = await db
+            .insert(mediaFiles)
+            .values({
+              filename,
+              mimeType,
+              dataBase64: req.file.buffer.toString('base64'),
+              sizeBytes: req.file.buffer.length,
+            })
+            .returning({ id: mediaFiles.id });
+
+          const url = `/api/media/${storedAnimated.id}.${ext}`;
 
           await db.insert(auditLogs).values({
             adminEmail: req.adminUser!.email,
             action: 'upload_mascot_animated',
             entityType: 'mascot_asset',
-            entityId: filename,
+            entityId: String(storedAnimated.id),
             details: { mimeType, sizeBytes: req.file.buffer.length, width: w, height: h },
           });
 

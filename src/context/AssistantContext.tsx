@@ -3,6 +3,7 @@ import { AdType, AiChatMessage } from '../types/daleel.ts';
 import { useRouter } from '../lib/router.tsx';
 import { usePlatform } from './PlatformContext.tsx';
 import { useMascot } from './MascotContext.tsx';
+import { apiFetchJson } from '../lib/http.ts';
 
 export interface AssistantRequestContext {
   adSlug?: string;
@@ -109,19 +110,19 @@ export function AssistantProvider({ children }: { children: React.ReactNode }) {
 
       try {
         const mergedContext = { ...routeContext, ...(customContext || {}) };
-        const res = await fetch('/api/public/assistant/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: trimmed,
-            history: prevHistory,
-            context: mergedContext,
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.error || `تعذر الحصول على رد من ${aiAssistant.name}`);
-        }
+        const data = await apiFetchJson<any>(
+          '/api/public/assistant/chat',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message: trimmed,
+              history: prevHistory,
+              context: mergedContext,
+            }),
+          },
+          `تعذر الحصول على رد من ${aiAssistant.name}`
+        );
 
         const replyText: string = data.reply || 'عذراً، لم أتمكن من صياغة إجابة.';
         const recAds = Array.isArray(data.recommendedAds) ? data.recommendedAds : [];

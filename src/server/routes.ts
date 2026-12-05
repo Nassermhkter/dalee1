@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import multer from 'multer';
@@ -19,7 +20,7 @@ import {
   or,
   sql,
 } from 'drizzle-orm';
-import { db } from '../db/index.ts';
+import { db, isDatabaseConfigured } from '../db/index.ts';
 import {
   administrators,
   advertisementCredits,
@@ -99,8 +100,11 @@ import {
   validateCustomFields,
 } from './validation.ts';
 
-const MEDIA_STORAGE_DIR = path.resolve(process.cwd(), 'storage/media');
-fs.mkdirSync(MEDIA_STORAGE_DIR, { recursive: true });
+function getMediaStorageDir(): string {
+  return process.env.VERCEL
+    ? path.join(os.tmpdir(), 'daleel-media')
+    : path.resolve(process.cwd(), 'storage/media');
+}
 
 const ALLOWED_VIDEO_MIMES: Record<string, string> = {
   'video/mp4': 'mp4',
@@ -129,8 +133,13 @@ const upload = multer({
 const uploadVideo = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => {
-      fs.mkdirSync(MEDIA_STORAGE_DIR, { recursive: true });
-      cb(null, MEDIA_STORAGE_DIR);
+      try {
+        const dir = getMediaStorageDir();
+        fs.mkdirSync(dir, { recursive: true });
+        cb(null, dir);
+      } catch (err: any) {
+        cb(err, os.tmpdir());
+      }
     },
     filename: (_req, file, cb) => {
       const ext = ALLOWED_VIDEO_MIMES[(file.mimetype || '').toLowerCase()] || 'bin';
@@ -490,9 +499,30 @@ async function generateUniqueCategorySlug(baseText: string, excludeId?: number):
 }
 
 export function registerRoutes(app: Express) {
-  // Health endpoint
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, serverNow: new Date().toISOString() });
+  // Health endpoint (optional ?checkDb=1 tests connectivity without exposing secrets)
+  app.get('/api/health', async (req, res) => {
+    const dbConfigured = isDatabaseConfigured();
+    if (req.query.checkDb === '1') {
+      try {
+        await db.execute(sql`SELECT 1`);
+        return res.json({
+          ok: true,
+          dbConfigured,
+          dbConnected: true,
+          serverNow: new Date().toISOString(),
+        });
+      } catch (err: any) {
+        console.error('Health DB check failed:', err?.message || err);
+        return res.status(503).json({
+          ok: false,
+          dbConfigured,
+          dbConnected: false,
+          error: 'تعذر الاتصال بقاعدة البيانات حالياً',
+          serverNow: new Date().toISOString(),
+        });
+      }
+    }
+    res.json({ ok: true, dbConfigured, serverNow: new Date().toISOString() });
   });
 
   // ==========================================
@@ -569,8 +599,9 @@ export function registerRoutes(app: Express) {
         return res.status(404).json({ error: 'الملف غير موجود' });
       }
       const ext = match[1].toLowerCase();
-      const resolvedPath = path.resolve(MEDIA_STORAGE_DIR, filename);
-      if (!resolvedPath.startsWith(MEDIA_STORAGE_DIR + path.sep)) {
+      const mediaDir = getMediaStorageDir();
+      const resolvedPath = path.resolve(mediaDir, filename);
+      if (!resolvedPath.startsWith(mediaDir + path.sep)) {
         return res.status(404).json({ error: 'الملف غير موجود' });
       }
 
@@ -2011,18 +2042,27 @@ export function registerRoutes(app: Express) {
           const ext = metadata.format === 'gif' ? 'gif' : 'webp';
           const mimeType = ext === 'gif' ? 'image/gif' : 'image/webp';
           const filename = `${crypto.randomUUID()}.${ext}`;
-          const targetPath = path.resolve(MEDIA_STORAGE_DIR, filename);
-          await fs.promises.mkdir(MEDIA_STORAGE_DIR, { recursive: true });
-          await fs.promises.writeFile(targetPath, req.file.buffer);
-          const url = `/api/media/stream/${filename}`;
 
-          await logAudit(req.adminUser!.email, 'upload_animated_media', 'media', filename, {
+          const [storedAnimated] = await db
+            .insert(mediaFiles)
+            .values({
+              filename,
+              mimeType,
+              dataBase64: req.file.buffer.toString('base64'),
+              sizeBytes: req.file.buffer.length,
+            })
+            .returning({ id: mediaFiles.id });
+
+          const url = `/api/media/${storedAnimated.id}.${ext}`;
+
+          await logAudit(req.adminUser!.email, 'upload_animated_media', 'media', storedAnimated.id, {
             mimeType,
             sizeBytes: req.file.buffer.length,
           });
 
           return res.status(201).json({
             url,
+            id: storedAnimated.id,
             filename,
             mimeType,
             animated: true,

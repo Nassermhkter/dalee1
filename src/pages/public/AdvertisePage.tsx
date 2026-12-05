@@ -23,6 +23,7 @@ import {
   formatArabicDateTime,
   REQUEST_STATUS_LABELS,
 } from '../../lib/format.ts';
+import { apiFetchJson } from '../../lib/http.ts';
 import { RequestStatus } from '../../types/daleel.ts';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
 
@@ -110,12 +111,14 @@ export function AdvertisePage() {
     try {
       const formData = new FormData();
       formData.append('image', file);
-      const res = await fetch('/api/public/ad-requests/upload-image', {
-        method: 'POST',
-        body: formData,
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'تعذر رفع الصورة');
+      const json = await apiFetchJson<any>(
+        '/api/public/ad-requests/upload-image',
+        {
+          method: 'POST',
+          body: formData,
+        },
+        'تعذر رفع الصورة'
+      );
       setImageUrl(json.url);
       showToast('تم رفع صورة الإعلان المبدئية بنجاح', 'success');
     } catch (err: any) {
@@ -131,27 +134,29 @@ export function AdvertisePage() {
     setSubmitting(true);
     const submittedPhone = phone.trim();
     try {
-      const res = await fetch('/api/public/ad-requests', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          customerName,
-          phone: submittedPhone,
-          whatsapp: whatsapp.trim() || null,
-          email: email.trim() || null,
-          city: city.trim() || null,
-          advertisementType,
-          categoryName: categoryName || null,
-          packageName: packageName || null,
-          durationDays,
-          isFeatured,
-          imageUrl: imageUrl || null,
-          requestDescription,
-          preferredContact,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'تعذر إرسال الطلب');
+      const json = await apiFetchJson<any>(
+        '/api/public/ad-requests',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            customerName,
+            phone: submittedPhone,
+            whatsapp: whatsapp.trim() || null,
+            email: email.trim() || null,
+            city: city.trim() || null,
+            advertisementType,
+            categoryName: categoryName || null,
+            packageName: packageName || null,
+            durationDays,
+            isFeatured,
+            imageUrl: imageUrl || null,
+            requestDescription,
+            preferredContact,
+          }),
+        },
+        'تعذر إرسال الطلب'
+      );
 
       setSubmittedInfo({ requestNumber: json.requestNumber, phone: submittedPhone });
       setCustomerName('');
@@ -186,11 +191,13 @@ export function AdvertisePage() {
         requestId: cleanId,
         phone: cleanPhone,
       });
-      const res = await fetch(`/api/public/ad-requests/track?${qs.toString()}`, {
-        cache: 'no-store',
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'لم يتم العثور على طلب مطابق');
+      const json = await apiFetchJson<any>(
+        `/api/public/ad-requests/track?${qs.toString()}`,
+        {
+          cache: 'no-store',
+        },
+        'لم يتم العثور على طلب مطابق'
+      );
       setTrackedResult(json.request);
     } catch (err: any) {
       setTrackingError(err?.message || 'تعذر التحقق من حالة الطلب');

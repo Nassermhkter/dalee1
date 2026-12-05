@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { User, onAuthStateChanged, signInWithPopup, signOut as fbSignOut } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase.ts';
+import { parseJsonResponse, resolveApiUrl } from '../lib/http.ts';
 import { AdminUser } from '../types/daleel.ts';
 
 interface AuthContextValue {
@@ -64,10 +65,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const token = await user.getIdToken();
       customTokenRef.current = null;
       setIdToken(token);
-      const res = await fetch('/api/admin/session', {
+      const res = await fetch(resolveApiUrl('/api/admin/session'), {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
+      const data = await parseJsonResponse<any>(
+        res,
+        'تعذر التحقق من جلسة الإدارة'
+      ).catch((err) => {
+        if (err?.status === 401 || err?.status === 403) {
+          return { authorized: false };
+        }
+        throw err;
+      });
       if (res.ok && data.authorized && data.admin) {
         setAdminUser(data.admin);
         setCanClaimInitialAdmin(false);
@@ -85,8 +94,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    fetch('/api/admin/auth-status')
-      .then((res) => (res.ok ? res.json() : null))
+    fetch(resolveApiUrl('/api/admin/auth-status'))
+      .then((res) => (res.ok ? parseJsonResponse<any>(res) : null))
       .then((json) => {
         if (json && typeof json.hasAdmins === 'boolean') {
           setHasAdmins(json.hasAdmins);
@@ -105,13 +114,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthError(null);
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/login', {
+      const res = await fetch(resolveApiUrl('/api/admin/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
-      const data = await res.json();
-      if (!res.ok || !data.token || !data.admin) {
+      const data = await parseJsonResponse<any>(
+        res,
+        'البريد الإلكتروني أو كلمة المرور غير صحيحة'
+      );
+      if (!data.token || !data.admin) {
         setAuthError(data.error || 'البريد الإلكتروني أو كلمة المرور غير صحيحة');
         return false;
       }
@@ -122,8 +134,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setCanClaimInitialAdmin(false);
       setAuthError(null);
       return true;
-    } catch {
-      setAuthError('تعذر الاتصال بالخادم لتسجيل الدخول');
+    } catch (err: any) {
+      setAuthError(err?.message || 'تعذر الاتصال بالخادم لتسجيل الدخول');
       return false;
     } finally {
       setLoading(false);
@@ -135,13 +147,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthError(null);
       setLoading(true);
       try {
-        const res = await fetch('/api/admin/setup-admin', {
+        const res = await fetch(resolveApiUrl('/api/admin/setup-admin'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password, fullName }),
         });
-        const data = await res.json();
-        if (!res.ok || !data.token || !data.admin) {
+        const data = await parseJsonResponse<any>(res, 'تعذر إنشاء حساب المدير');
+        if (!data.token || !data.admin) {
           setAuthError(data.error || 'تعذر إنشاء حساب المدير');
           return false;
         }
@@ -151,8 +163,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setHasAdmins(true);
         setCanClaimInitialAdmin(false);
         return true;
-      } catch {
-        setAuthError('تعذر الاتصال بالخادم');
+      } catch (err: any) {
+        setAuthError(err?.message || 'تعذر الاتصال بالخادم');
         return false;
       } finally {
         setLoading(false);
@@ -180,7 +192,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAuthError(null);
       try {
         const token = await firebaseUser.getIdToken(true);
-        const res = await fetch('/api/admin/bootstrap', {
+        const res = await fetch(resolveApiUrl('/api/admin/bootstrap'), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -188,18 +200,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           },
           body: JSON.stringify({ fullName }),
         });
-        const data = await res.json();
-        if (!res.ok) {
-          setAuthError(data.error || 'تعذر تفعيل حساب المدير');
-          return false;
-        }
+        const data = await parseJsonResponse<any>(res, 'تعذر تفعيل حساب المدير');
         setAdminUser(data.admin);
         setHasAdmins(true);
         setCanClaimInitialAdmin(false);
         setIdToken(token);
         return true;
-      } catch {
-        setAuthError('حدث خطأ أثناء تفعيل حساب المدير');
+      } catch (err: any) {
+        setAuthError(err?.message || 'حدث خطأ أثناء تفعيل حساب المدير');
         return false;
       }
     },

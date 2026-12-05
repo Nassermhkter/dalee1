@@ -9,6 +9,7 @@ import { AdCard } from '../../components/common/AdCard.tsx';
 import { BannerStrip } from '../../components/common/BannerStrip.tsx';
 import { CategoryVisual } from '../../components/common/CategoryIcon.tsx';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
+import { apiFetchJson } from '../../lib/http.ts';
 
 type ViewMode = 'grid' | 'compact' | 'list';
 
@@ -70,12 +71,11 @@ export function AdsListPage({ categorySlug }: { categorySlug?: string }) {
     qs.set('page', String(page));
     qs.set('limit', '12');
 
-    fetch(`/api/public/ads?${qs.toString()}`, { cache: 'no-store' })
-      .then(async (res) => {
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'تعذر تحميل الإعلانات');
-        return json;
-      })
+    apiFetchJson<any>(
+      `/api/public/ads?${qs.toString()}`,
+      { cache: 'no-store' },
+      'تعذر تحميل الإعلانات'
+    )
       .then((json) => {
         if (active) {
           setItems(json.items || []);

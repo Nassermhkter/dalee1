@@ -4,6 +4,7 @@ import { CmsPage } from '../../types/daleel.ts';
 import { SafeImage } from '../../components/common/SafeImage.tsx';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
 import { Link } from '../../lib/router.tsx';
+import { parseJsonResponse, resolveApiUrl } from '../../lib/http.ts';
 
 export function AboutPage() {
   const [page, setPage] = useState<CmsPage | null>(null);
@@ -11,11 +12,12 @@ export function AboutPage() {
 
   useEffect(() => {
     let active = true;
-    fetch('/api/public/pages/about')
-      .then((res) => (res.ok ? res.json() : null))
+    fetch(resolveApiUrl('/api/public/pages/about'))
+      .then((res) => (res.ok ? parseJsonResponse<any>(res).catch(() => null) : null))
       .then((json) => {
         if (active && json?.page) setPage(json.page);
       })
+      .catch(() => {})
       .finally(() => {
         if (active) setLoading(false);
       });

@@ -4,6 +4,7 @@ import {
   customerFetch,
   setCustomerInMemoryToken,
 } from '../lib/customerApi.ts';
+import { parseJsonResponse, resolveApiUrl } from '../lib/http.ts';
 
 interface RegisterPayload {
   fullName: string;
@@ -43,7 +44,7 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
 
   const refreshMe = useCallback(async (): Promise<CustomerUser | null> => {
     try {
-      const res = await fetch('/api/customer/auth/me', {
+      const res = await fetch(resolveApiUrl('/api/customer/auth/me'), {
         credentials: 'include',
         headers: { 'X-Daleel-CSRF': '1' },
       });
@@ -52,7 +53,7 @@ export function CustomerAuthProvider({ children }: { children: React.ReactNode }
         setCustomerInMemoryToken(null);
         return null;
       }
-      const data = await res.json();
+      const data = await parseJsonResponse<any>(res, 'تعذر التحقق من جلسة العميل');
       if (data?.customer) {
         setCustomer(data.customer);
         return data.customer as CustomerUser;

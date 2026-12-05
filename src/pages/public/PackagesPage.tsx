@@ -18,6 +18,7 @@ import { PackagePlan, PaymentMethodType, PaymentMethodsConfig, PaymentTransactio
 import { useCustomerAuth } from '../../context/CustomerAuthContext.tsx';
 import { useToast } from '../../context/ToastContext.tsx';
 import { Link, useRouter } from '../../lib/router.tsx';
+import { apiFetchJson } from '../../lib/http.ts';
 import { customerFetch, uploadCustomerImage } from '../../lib/customerApi.ts';
 import { formatPrice, PAYMENT_METHOD_LABELS } from '../../lib/format.ts';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
@@ -43,15 +44,18 @@ export function PackagesPage() {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    fetch('/api/public/packages', { cache: 'no-store' })
-      .then((res) => res.json())
+    apiFetchJson<any>(
+      '/api/public/packages',
+      { cache: 'no-store' },
+      'تعذر تحميل قائمة الباقات حالياً'
+    )
       .then((data) => {
         if (!active) return;
         setPackagesList(Array.isArray(data?.items) ? data.items : []);
         if (data?.paymentMethods) setPaymentMethods(data.paymentMethods);
       })
-      .catch(() => {
-        if (active) showToast('تعذر تحميل قائمة الباقات حالياً', 'error');
+      .catch((err) => {
+        if (active) showToast(err?.message || 'تعذر تحميل قائمة الباقات حالياً', 'error');
       })
       .finally(() => {
         if (active) setLoading(false);

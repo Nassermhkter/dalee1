@@ -17,6 +17,7 @@ import {
 import { usePlatform } from './PlatformContext.tsx';
 import { useCustomerAuth } from './CustomerAuthContext.tsx';
 import { useRouter } from '../lib/router.tsx';
+import { resolveApiUrl } from '../lib/http.ts';
 
 const PRIORITY_RANK: Record<MascotPriority, number> = {
   critical: 4,
@@ -207,7 +208,7 @@ export function MascotProvider({ children }: { children: React.ReactNode }) {
   const sendFrontendTelemetry = useCallback((eventKey: string) => {
     if (!FRONTEND_TELEMETRY_ALLOWLIST.has(eventKey)) return;
     if (typeof window === 'undefined') return;
-    void fetch('/api/public/mascot/events', {
+    void fetch(resolveApiUrl('/api/public/mascot/events'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ eventKey }),

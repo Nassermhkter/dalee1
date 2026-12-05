@@ -23,6 +23,7 @@ import { Link, useRouter } from '../../lib/router.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { usePlatform } from '../../context/PlatformContext.tsx';
 import { useAssistant } from '../../context/AssistantContext.tsx';
+import { apiFetchJson } from '../../lib/http.ts';
 import { SafeImage } from '../../components/common/SafeImage.tsx';
 import { CountdownBadge } from '../../components/common/CountdownBadge.tsx';
 import { AdCard } from '../../components/common/AdCard.tsx';
@@ -80,9 +81,11 @@ export function AdDetailPage({ slug }: { slug: string }) {
           if (token) headers.Authorization = `Bearer ${token}`;
         }
         const url = `/api/public/ads/${encodeURIComponent(slug)}${isPreview ? '?preview=1' : ''}`;
-        const res = await fetch(url, { headers });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'الإعلان غير موجود أو انتهت صلاحيته');
+        const json = await apiFetchJson<any>(
+          url,
+          { headers },
+          'الإعلان غير موجود أو انتهت صلاحيته'
+        );
         if (!active) return;
 
         setAd(json.ad);

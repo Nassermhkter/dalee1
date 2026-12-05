@@ -1,3 +1,5 @@
+import { parseJsonResponse, resolveApiUrl } from './http.ts';
+
 let inMemoryCustomerToken: string | null = null;
 
 export function setCustomerInMemoryToken(token: string | null) {
@@ -26,27 +28,13 @@ export async function customerFetch<T = any>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     ...options,
     headers,
     credentials: 'include',
   });
 
-  let data: any = null;
-  try {
-    data = await res.json();
-  } catch {
-    data = null;
-  }
-
-  if (!res.ok) {
-    const err: CustomerApiError = new Error(
-      data?.error || 'تعذر تنفيذ الطلب، يرجى المحاولة مجدداً'
-    );
-    err.status = res.status;
-    err.code = data?.code;
-    throw err;
-  }
+  const data = await parseJsonResponse<any>(res, 'تعذر تنفيذ الطلب، يرجى المحاولة مجدداً');
 
   if (
     typeof window !== 'undefined' &&
@@ -77,16 +65,16 @@ export async function uploadCustomerImage(
     headers.set('Authorization', `Bearer ${inMemoryCustomerToken}`);
   }
 
-  const res = await fetch('/api/customer/upload-image', {
+  const res = await fetch(resolveApiUrl('/api/customer/upload-image'), {
     method: 'POST',
     body: formData,
     headers,
     credentials: 'include',
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data?.url) {
-    throw new Error(data?.error || 'تعذر رفع الصورة، تأكد من الصيغة والحجم');
+  const data = await parseJsonResponse<any>(res, 'تعذر رفع الصورة، تأكد من الصيغة والحجم');
+  if (!data?.url) {
+    throw new Error('تعذر رفع الصورة، تأكد من الصيغة والحجم');
   }
   return { url: data.url };
 }

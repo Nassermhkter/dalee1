@@ -8,6 +8,7 @@ import { SafeImage } from '../../components/common/SafeImage.tsx';
 import { CountdownBadge } from '../../components/common/CountdownBadge.tsx';
 import { BannerStrip } from '../../components/common/BannerStrip.tsx';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
+import { apiFetchJson } from '../../lib/http.ts';
 
 export function OffersPage() {
   const { settings, getServerNowMs } = usePlatform();
@@ -32,9 +33,11 @@ export function OffersPage() {
       if (initial) setLoading(true);
       try {
         lastLoadedAt = Date.now();
-        const res = await fetch('/api/public/offers', { cache: 'no-store' });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error || 'تعذر تحميل العروض');
+        const json = await apiFetchJson<any>(
+          '/api/public/offers',
+          { cache: 'no-store' },
+          'تعذر تحميل العروض'
+        );
         if (active) {
           setOffers(Array.isArray(json.items) ? json.items : []);
           setError(null);

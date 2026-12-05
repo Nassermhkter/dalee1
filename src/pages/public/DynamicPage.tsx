@@ -4,6 +4,7 @@ import { SafeImage } from '../../components/common/SafeImage.tsx';
 import { SeoHead } from '../../components/common/SeoHead.tsx';
 import { formatArabicDate } from '../../lib/format.ts';
 import { NotFoundPage } from './NotFoundPage.tsx';
+import { parseJsonResponse, resolveApiUrl } from '../../lib/http.ts';
 
 export function DynamicPage({ slug }: { slug: string }) {
   const [page, setPage] = useState<CmsPage | null>(null);
@@ -14,17 +15,20 @@ export function DynamicPage({ slug }: { slug: string }) {
     let active = true;
     setLoading(true);
     setNotFound(false);
-    fetch(`/api/public/pages/${encodeURIComponent(slug)}`)
+    fetch(resolveApiUrl(`/api/public/pages/${encodeURIComponent(slug)}`))
       .then(async (res) => {
         if (res.status === 404) {
           if (active) setNotFound(true);
           return null;
         }
-        const json = await res.json();
+        const json = await parseJsonResponse<any>(res, 'تعذر تحميل الصفحة');
         return json?.page || null;
       })
       .then((p) => {
         if (active) setPage(p);
+      })
+      .catch(() => {
+        if (active) setNotFound(true);
       })
       .finally(() => {
         if (active) setLoading(false);
