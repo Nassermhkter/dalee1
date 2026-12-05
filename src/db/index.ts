@@ -69,8 +69,11 @@ function buildPoolConfig(): PoolConfig {
         connectionString: rawDatabaseUrl,
         ssl: resolveSslConfig(rawDatabaseUrl),
         max: isServerless ? 3 : 10,
-        idleTimeoutMillis: isServerless ? 10000 : 30000,
+        idleTimeoutMillis: isServerless ? 5000 : 10000,
         connectionTimeoutMillis: 15000,
+        allowExitOnIdle: isServerless,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10000,
       };
     }
     console.warn(
@@ -88,9 +91,28 @@ function buildPoolConfig(): PoolConfig {
     database: process.env.SQL_DB_NAME,
     ssl: resolveSslConfig(undefined, host),
     max: isServerless ? 3 : 10,
-    idleTimeoutMillis: isServerless ? 10000 : 30000,
+    idleTimeoutMillis: isServerless ? 5000 : 10000,
     connectionTimeoutMillis: 15000,
+    allowExitOnIdle: isServerless,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
   };
+}
+
+function isTransientPoolDisconnect(err: any): boolean {
+  const message = String(err?.message || '').toLowerCase();
+  const code = String(err?.code || '').toUpperCase();
+  return (
+    message.includes('connection terminated') ||
+    message.includes('terminating connection') ||
+    message.includes('server closed the connection') ||
+    code === 'ECONNRESET' ||
+    code === 'ETIMEDOUT' ||
+    code === 'EPIPE' ||
+    code === '57P01' ||
+    code === '57P02' ||
+    code === '57P03'
+  );
 }
 
 export const createPool = () => {
@@ -104,6 +126,10 @@ export const createPool = () => {
     global._postgresPool = new Pool(buildPoolConfig());
 
     global._postgresPool.on('error', (err) => {
+      if (isTransientPoolDisconnect(err)) {
+        console.warn('[DALEEL DB] Idle SQL pool client closed (auto-recycling):', err?.message || err);
+        return;
+      }
       console.error('Unexpected error on idle SQL pool client:', err?.message || err);
     });
   }

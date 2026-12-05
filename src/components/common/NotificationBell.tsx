@@ -106,7 +106,9 @@ export function NotificationBell({
       if (mode === 'admin') {
         const res = await adminFetch<{ items: NotificationItem[] }>(
           '/api/admin/notifications',
-          getFreshToken
+          getFreshToken,
+          {},
+          { silent: true }
         );
         list = (res.items || []).filter(
           (n) => n.recipientType === 'admin' || n.recipientType === 'all'
@@ -114,7 +116,8 @@ export function NotificationBell({
       } else {
         const res = await fetch(resolveApiUrl('/api/public/notifications'), { cache: 'no-store' });
         if (!res.ok) return;
-        const json = await parseJsonResponse<any>(res).catch(() => null);
+        const json = await parseJsonResponse<any>(res, undefined, { silent: true }).catch(() => null);
+        if (!json) return;
         list = Array.isArray(json?.items) ? json.items : [];
       }
 

@@ -1,9 +1,10 @@
-import { parseJsonResponse, resolveApiUrl } from './http.ts';
+import { ParseJsonOptions, parseJsonResponse, resolveApiUrl } from './http.ts';
 
 export async function adminFetch<T = any>(
   url: string,
   getFreshToken: () => Promise<string | null>,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  parseOptions?: ParseJsonOptions
 ): Promise<T> {
   const token = await getFreshToken();
   if (!token) {
@@ -17,7 +18,7 @@ export async function adminFetch<T = any>(
   }
 
   const res = await fetch(resolveApiUrl(url), { ...options, headers });
-  return parseJsonResponse<T>(res, 'حدث خطأ أثناء تنفيذ العملية');
+  return parseJsonResponse<T>(res, 'حدث خطأ أثناء تنفيذ العملية', parseOptions);
 }
 
 export async function uploadAdminImage(

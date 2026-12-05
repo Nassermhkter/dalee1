@@ -34,9 +34,14 @@ export function resolveApiUrl(pathOrUrl: string): string {
   return pathOrUrl.startsWith('/') ? `${base}${pathOrUrl}` : `${base}/${pathOrUrl}`;
 }
 
+export interface ParseJsonOptions {
+  silent?: boolean;
+}
+
 export async function parseJsonResponse<T = any>(
   res: Response,
-  fallbackErrorMsg = 'تعذر إتمام الطلب، يرجى المحاولة مجدداً'
+  fallbackErrorMsg = 'تعذر إتمام الطلب، يرجى المحاولة مجدداً',
+  options?: ParseJsonOptions
 ): Promise<T> {
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const rawText = await res.text();
@@ -61,12 +66,32 @@ export async function parseJsonResponse<T = any>(
   }
 
   if (!isValidJson) {
-    console.error('[DALEEL API] Non-JSON response received:', {
-      url: res.url,
-      status: res.status,
-      contentType,
-      preview: trimmed.slice(0, 160),
-    });
+    const isWarmupSplash =
+      contentType.includes('text/html') &&
+      /<title>\s*(?:server\s+starting|starting)/i.test(trimmed);
+
+    if (!options?.silent) {
+      if (isWarmupSplash) {
+        console.warn('[DALEEL API] Server is warming up, retrying shortly:', {
+          url: res.url,
+          status: res.status,
+        });
+      } else {
+        console.error('[DALEEL API] Non-JSON response received:', {
+          url: res.url,
+          status: res.status,
+          contentType,
+          preview: trimmed.slice(0, 160),
+        });
+      }
+    }
+
+    if (isWarmupSplash) {
+      throw new ApiResponseError(
+        'الخادم قيد التشغيل الآن، يرجى المحاولة بعد لحظات.',
+        503
+      );
+    }
 
     if (res.status === 404) {
       throw new ApiResponseError(
@@ -100,8 +125,9 @@ export async function parseJsonResponse<T = any>(
 export async function apiFetchJson<T = any>(
   url: string,
   options: RequestInit = {},
-  fallbackErrorMsg = 'تعذر تحميل البيانات من الخادم'
+  fallbackErrorMsg = 'تعذر تحميل البيانات من الخادم',
+  parseOptions?: ParseJsonOptions
 ): Promise<T> {
   const res = await fetch(resolveApiUrl(url), options);
-  return parseJsonResponse<T>(res, fallbackErrorMsg);
+  return parseJsonResponse<T>(res, fallbackErrorMsg, parseOptions);
 }
